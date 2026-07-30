@@ -103,10 +103,15 @@ EOF
 
 ### 1.5 SSL Certificate Renewal
 
-**Symptoms:** HTTPS errors, certificate expiry warnings
+**Symptoms:** HTTPS errors, certificate expiry warnings, `ERR_CERT_DATE_INVALID`
+in the browser console on `api.stayafrica.app` or `stayafrica.app`
 
 ```bash
-# Check cert expiry
+# Check live cert expiry for every domain (exits non-zero if any is expired
+# or expires within 21 days) — run this first
+./check-ssl.sh
+
+# Check what certbot itself thinks it is managing
 docker exec stayafrica_certbot certbot certificates
 
 # Force renewal
@@ -115,6 +120,30 @@ docker exec stayafrica_certbot certbot renew --force-renewal
 # Reload nginx
 docker exec stayafrica_nginx nginx -s reload
 ```
+
+**If renewal keeps failing / certs expired despite the certbot container
+running:** check which authenticator the renewal configs record.
+
+```bash
+grep -H '^authenticator' nginx/certbot/conf/renewal/*.conf
+```
+
+`authenticator = standalone` is the failure mode. `certbot renew` replays the
+authenticator stored at issuance, and standalone tries to bind port 80 — which
+nginx owns and which the certbot container does not publish. Every renewal in
+the 12h loop fails and the cert expires silently. Repair it once with:
+
+```bash
+./fix-ssl-renewal.sh
+```
+
+That re-issues both lineages with `--webroot` (validated through the
+`/.well-known/acme-challenge/` location nginx already serves on port 80),
+rewrites the renewal configs, and dry-runs unattended renewal to prove it
+works. Expect `authenticator = webroot` afterwards.
+
+**Monitoring:** `check-ssl.sh` is cron-safe. Scheduling it daily turns a silent
+expiry into an alert well before users see it.
 
 ---
 
