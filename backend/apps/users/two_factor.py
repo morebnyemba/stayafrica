@@ -27,6 +27,7 @@ class TwoFactorService:
         Generate a provisioning URI for TOTP
         Used to create QR codes for authenticator apps
         """
+        token = ''.join(ch for ch in str(token) if ch.isdigit())
         totp = pyotp.TOTP(secret)
         return totp.provisioning_uri(
             name=user.email,
@@ -62,6 +63,7 @@ class TwoFactorService:
         if not secret or not token:
             return False
         
+        token = ''.join(ch for ch in str(token) if ch.isdigit())
         totp = pyotp.TOTP(secret)
         # Allow for time drift (±1 interval)
         return totp.verify(token, valid_window=1)
@@ -83,9 +85,10 @@ class TwoFactorService:
         Verify and consume a backup code
         Returns True if valid, False otherwise
         """
+        code = (code or '').strip().lower()
         if not user.backup_codes or code not in user.backup_codes:
             return False
-        
+
         # Remove the used backup code
         user.backup_codes.remove(code)
         user.save(update_fields=['backup_codes'])

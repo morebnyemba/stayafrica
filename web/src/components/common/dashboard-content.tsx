@@ -27,60 +27,48 @@ const ProtectedRoute = dynamic(() => import('@/components/auth/protected-route')
 export function DashboardContent() {
   const { user, isAuthenticated } = useAuth();
 
-  const { data: upcomingBookings, isLoading: loadingBookings } = useQuery({
-    queryKey: ['bookings', 'upcoming'],
-    queryFn: async () => {
-      const response = await apiClient.getBookings({ status: 'CONFIRMED' });
-      return response.data?.results || [];
-    },
+  // One request per resource; derived views use `select` on the same cache
+  // entry instead of re-fetching the same endpoint under different keys.
+  const { data: upcomingData, isLoading: loadingBookings } = useQuery({
+    queryKey: ['bookings', { status: 'CONFIRMED' }],
+    queryFn: async () => (await apiClient.getBookings({ status: 'CONFIRMED' })).data,
     enabled: isAuthenticated,
   });
+  const upcomingBookings: any[] = upcomingData?.results || [];
 
-  const { data: totalBookingsData } = useQuery({
-    queryKey: ['bookings', 'total'],
-    queryFn: async () => {
-      const response = await apiClient.getBookings({});
-      return response.data || { results: [], count: 0 };
-    },
+  const { data: allBookingsData } = useQuery({
+    queryKey: ['bookings', 'all'],
+    queryFn: async () => (await apiClient.getBookings({})).data,
     enabled: isAuthenticated,
   });
-
-  const { data: recentBookings } = useQuery({
-    queryKey: ['bookings', 'recent'],
-    queryFn: async () => {
-      const response = await apiClient.getBookings({});
-      return response.data?.results?.map((b: any) => ({
-        type: 'booking',
-        id: b.id,
-        status: b.status,
-        property: b.property,
-        created_at: b.created_at,
-      })) || [];
-    },
-    enabled: isAuthenticated,
-  });
+  const recentBookings = (allBookingsData?.results || []).map((b: any) => ({
+    type: 'booking',
+    id: b.id,
+    status: b.status,
+    property: b.property,
+    created_at: b.created_at,
+  }));
 
   const { data: recentReviews } = useQuery({
-    queryKey: ['reviews', 'recent'],
-    queryFn: async () => {
-      const response = await apiClient.getReviews({ written_by_user: true });
-      return response.data?.results?.map((r: any) => ({
+    queryKey: ['reviews', 'mine'],
+    queryFn: async () => (await apiClient.getReviews({ written_by_user: true })).data?.results || [],
+    select: (rows: any[]) =>
+      rows.map((r) => ({
         type: 'review',
         id: r.id,
         rating: r.rating,
         text: r.text,
         created_at: r.created_at,
         property: r.property,
-      })) || [];
-    },
+      })),
     enabled: isAuthenticated,
   });
 
   const { data: recentPayments } = useQuery({
-    queryKey: ['payments', 'recent'],
-    queryFn: async () => {
-      const response = await apiClient.getPaymentHistory();
-      return response.data?.results?.map((p: any) => ({
+    queryKey: ['payments', 'history'],
+    queryFn: async () => (await apiClient.getPaymentHistory()).data?.results || [],
+    select: (rows: any[]) =>
+      rows.map((p) => ({
         type: 'payment',
         id: p.id,
         status: p.status,
@@ -88,30 +76,34 @@ export function DashboardContent() {
         provider: p.provider,
         created_at: p.created_at,
         booking: p.booking,
-      })) || [];
-    },
+      })),
     enabled: isAuthenticated,
   });
 
-  const { data: recentWishlist } = useQuery({
-    queryKey: ['wishlist', 'recent'],
+  const { data: savedData } = useQuery({
+    queryKey: ['wishlist', 'saved'],
     queryFn: async () => {
-      const response = await apiClient.getSavedProperties();
-      return response.data?.results?.map((w: any) => ({
-        type: 'wishlist',
-        id: w.id,
-        property: w.property,
-        created_at: w.created_at,
-      })) || [];
+      try {
+        return (await apiClient.getSavedProperties()).data;
+      } catch {
+        return { results: [], count: 0 };
+      }
     },
     enabled: isAuthenticated,
   });
+  const savedProperties: any[] = savedData?.results || [];
+  const recentWishlist = savedProperties.map((w: any) => ({
+    type: 'wishlist',
+    id: w.id,
+    property: w.property,
+    created_at: w.created_at,
+  }));
 
   const allActivities = [
-    ...(recentBookings || []),
+    ...recentBookings,
     ...(recentReviews || []),
     ...(recentPayments || []),
-    ...(recentWishlist || []),
+    ...recentWishlist,
   ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()).slice(0, 6);
 
   const { data: unreadMessages } = useQuery({
@@ -121,26 +113,13 @@ export function DashboardContent() {
       return response.data?.unread_count || 0;
     },
     enabled: isAuthenticated,
-    refetchInterval: 30000,
-  });
-
-  const { data: savedPropertiesData } = useQuery({
-    queryKey: ['properties', 'saved'],
-    queryFn: async () => {
-      try {
-        const response = await apiClient.getSavedProperties();
-        return response.data?.results || [];
-      } catch {
-        return [];
-      }
-    },
-    enabled: isAuthenticated,
+    refetchInterval: 60000, // paused automatically while the tab is hidden
   });
 
   const stats = [
     {
       title: 'Upcoming Trips',
-      value: upcomingBookings?.length || 0,
+      value: upcomingData?.count ?? upcomingBookings.length,
       icon: Calendar,
       color: 'text-blue-600',
       bgColor: 'bg-blue-100',
@@ -148,7 +127,7 @@ export function DashboardContent() {
     },
     {
       title: 'Saved Places',
-      value: savedPropertiesData?.length || 0,
+      value: savedData?.count ?? savedProperties.length,
       icon: Heart,
       color: 'text-red-600',
       bgColor: 'bg-red-100',
@@ -156,7 +135,7 @@ export function DashboardContent() {
     },
     {
       title: 'Total Bookings',
-      value: totalBookingsData?.count || totalBookingsData?.results?.length || 0,
+      value: allBookingsData?.count ?? allBookingsData?.results?.length ?? 0,
       icon: CheckCircle,
       color: 'text-green-600',
       bgColor: 'bg-green-100',

@@ -203,36 +203,39 @@ class HostAnalyticsService:
         """
         from apps.properties.models import Property
         from apps.bookings.models import Booking
-        from apps.reviews.models import Review
         
-        properties = Property.objects.filter(host=host_user)
-        performance_data = []
-        
-        for prop in properties:
-            bookings = Booking.objects.filter(rental_property=prop)
-            completed = bookings.filter(status='completed')
-            
-            # Calculate earnings
-            earnings = completed.aggregate(
-                total=Sum(F('nightly_total') + F('cleaning_fee') - F('commission_fee'))
-            )['total'] or Decimal('0.00')
-            
-            # Get reviews
-            reviews = Review.objects.filter(booking__rental_property=prop)
-            avg_rating = reviews.aggregate(avg=Avg('rating'))['avg'] or 0.0
-            
-            performance_data.append({
+        # Single aggregated query (previously 5 queries per property).
+        # Review -> Booking is one-to-one, so joining bookings and their
+        # reviews never multiplies rows and the aggregates stay exact.
+        completed = Q(bookings__status='completed')
+        properties = (
+            Property.objects.filter(host=host_user)
+            .annotate(
+                n_bookings=Count('bookings', distinct=True),
+                n_completed=Count('bookings', filter=completed, distinct=True),
+                earnings=Sum(
+                    F('bookings__nightly_total') + F('bookings__cleaning_fee') - F('bookings__commission_fee'),
+                    filter=completed,
+                ),
+                avg_rating=Avg('bookings__review__rating'),
+                n_reviews=Count('bookings__review', distinct=True),
+            )
+            .order_by('-created_at')
+        )
+
+        return [
+            {
                 'property_id': prop.id,
                 'property_title': prop.title,
                 'status': prop.status,
-                'total_bookings': bookings.count(),
-                'completed_bookings': completed.count(),
-                'total_earnings': float(earnings),
-                'average_rating': round(avg_rating, 2),
-                'review_count': reviews.count(),
-            })
-        
-        return performance_data
+                'total_bookings': prop.n_bookings,
+                'completed_bookings': prop.n_completed,
+                'total_earnings': float(prop.earnings or Decimal('0.00')),
+                'average_rating': round(prop.avg_rating or 0.0, 2),
+                'review_count': prop.n_reviews,
+            }
+            for prop in properties
+        ]
     
     @classmethod
     def get_booking_calendar(cls, property_id: int, start_date=None, end_date=None) -> Dict:

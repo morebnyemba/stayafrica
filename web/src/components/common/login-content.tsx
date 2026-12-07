@@ -1,13 +1,14 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '@/store/auth-store';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { Mail, Lock, Building2, Plane } from 'lucide-react';
 import { Input, Button } from '@/components/ui';
 import { toast } from 'react-hot-toast';
-import { validateEmail, validatePassword } from '@/lib/validation';
+import { validateEmail } from '@/lib/validation';
+import type { User } from '@/types';
 import SocialAuthButtons from '@/components/auth/SocialAuthButtons';
 import TwoFactorVerify from '@/components/auth/TwoFactorVerify';
 import { AuthDivider } from '@/components/auth/AuthDivider';
@@ -54,15 +55,15 @@ const LOGIN_CONFIG: Record<LoginMode, {
 
 function getRedirectUrl(searchParams: URLSearchParams, defaultRedirect: string): string {
   const redirect = searchParams.get('redirect');
-  // Only allow relative paths to prevent open-redirect attacks
-  if (redirect && redirect.startsWith('/')) {
+  // Only allow same-site relative paths ("//evil.com" is protocol-relative!)
+  if (redirect && redirect.startsWith('/') && !redirect.startsWith('//') && !redirect.startsWith('/\\')) {
     return redirect;
   }
   return defaultRedirect;
 }
 
 export function LoginContent({ loginMode = 'universal' }: LoginContentProps) {
-  const { login, logout, setUser, twoFactorPending, clearTwoFactorPending } = useAuth();
+  const { login, logout, twoFactorPending, clearTwoFactorPending } = useAuth();
   const searchParams = useSearchParams();
   const config = LOGIN_CONFIG[loginMode];
   const redirectUrl = getRedirectUrl(searchParams, config.defaultRedirect);
@@ -72,81 +73,64 @@ export function LoginContent({ loginMode = 'universal' }: LoginContentProps) {
     email: '',
     password: '',
   });
-  const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
+  const [errors, setErrors] = useState<{ email?: string; password?: string; form?: string }>({});
+
+  // Explain why the user landed here.
+  useEffect(() => {
+    if (searchParams.get('expired')) {
+      setErrors({ form: 'Your session ended. Please sign in again.' });
+    } else if (searchParams.get('error') === 'admin_access_required') {
+      setErrors({ form: 'Please sign in with an admin account to continue.' });
+    }
+  }, [searchParams]);
 
   const validateForm = () => {
     const newErrors: { email?: string; password?: string } = {};
 
     if (!formData.email.trim()) {
       newErrors.email = 'Email address is required';
-    } else {
-      const emailResult = validateEmail(formData.email);
-      if (!emailResult.isValid) {
-        newErrors.email = emailResult.error || 'Please enter a valid email address';
-      }
+    } else if (!validateEmail(formData.email.trim()).isValid) {
+      newErrors.email = 'Please enter a valid email address';
     }
 
+    // Never apply sign-up password rules at sign-in: older accounts may have
+    // passwords that pre-date them and must still be able to log in.
     if (!formData.password) {
       newErrors.password = 'Password is required';
-    } else {
-      const passwordResult = validatePassword(formData.password);
-      if (!passwordResult.isValid) {
-        newErrors.password = passwordResult.error || 'Password must be at least 8 characters';
-      }
     }
 
     setErrors(newErrors);
-    if (Object.keys(newErrors).length > 0) {
-      toast.error(Object.values(newErrors)[0]!);
-    }
     return Object.keys(newErrors).length === 0;
+  };
+
+  const finishLogin = (user: User | null) => {
+    // Host portal: only hosts/admins may continue.
+    if (loginMode === 'host' && user && user.role !== 'host' && user.role !== 'admin') {
+      logout();
+      clearTwoFactorPending();
+      setShowTwoFactor(false);
+      setErrors({ form: 'This portal is for hosts. Sign in as a traveler, or become a host from your dashboard.' });
+      return;
+    }
+    toast.success(`Welcome back${user?.first_name ? `, ${user.first_name}` : ''}!`);
+    // Full navigation so middleware/SSR see the new cookie
+    window.location.replace(redirectUrl);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-
-    if (!validateForm()) {
-      return;
-    }
+    if (isLoading || !validateForm()) return;
 
     setIsLoading(true);
     try {
-      const userData = await login(formData.email, formData.password);
-
-      // Host login: check that the user actually has host/admin role
-      if (loginMode === 'host') {
-        // The login response may not include user data (SimpleJWT returns {access, refresh}).
-        // Read the role from the JWT access token which always includes the role claim.
-        let userRole = userData?.role || '';
-
-        if (!userRole) {
-          const token = localStorage.getItem('access_token');
-          if (token) {
-            try {
-              const payload = JSON.parse(atob(token.split('.')[1]));
-              userRole = payload.role || '';
-            } catch { }
-          }
-        }
-
-        if (userRole !== 'host' && userRole !== 'admin') {
-          // Not a host — log them out and show error
-          logout();
-          toast.error('This login is for hosts only. Please use the guest login or become a host first.');
-          setIsLoading(false);
-          return;
-        }
-      }
-
-      toast.success('Welcome back!');
-
-      // Force a full-page navigation so middleware/SSR see the new cookie
-      window.location.replace(redirectUrl);
+      const user = await login(formData.email, formData.password);
+      finishLogin(user);
     } catch (error: any) {
-      if (error?.twoFactorRequired || error?.message === '2FA_REQUIRED') {
+      if (error?.twoFactorRequired) {
         setShowTwoFactor(true);
       } else {
-        toast.error(error?.message || 'Invalid email or password');
+        setErrors({ form: error?.message || 'Incorrect email or password.' });
+        setFormData((prev) => ({ ...prev, password: '' }));
       }
     } finally {
       setIsLoading(false);
@@ -171,40 +155,7 @@ export function LoginContent({ loginMode = 'universal' }: LoginContentProps) {
           <TwoFactorVerify
             email={twoFactorPending.email}
             password={twoFactorPending.password}
-            onSuccess={(data) => {
-              // For host login, check role before completing
-              if (loginMode === 'host' && data.user) {
-                const role = data.user.role;
-                if (role !== 'host' && role !== 'admin') {
-                  logout();
-                  toast.error('This login is for hosts only. Please use the guest login or become a host first.');
-                  setShowTwoFactor(false);
-                  clearTwoFactorPending();
-                  return;
-                }
-              }
-
-              // Store tokens and user from the 2FA response
-              if (data.access) {
-                localStorage.setItem('access_token', data.access);
-                localStorage.setItem('refresh_token', data.refresh);
-                // Set cookie for SSR
-                fetch('/api/auth/set-cookie', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ token: data.access, maxAge: 86400 }),
-                }).catch(() => {
-                  const isSecure = window.location.protocol === 'https:';
-                  document.cookie = `access_token=${data.access}; path=/; max-age=86400; SameSite=Lax${isSecure ? '; Secure' : ''}`;
-                });
-              }
-              if (data.user) {
-                setUser(data.user);
-              }
-              clearTwoFactorPending();
-              toast.success('Welcome back!');
-              window.location.replace(redirectUrl);
-            }}
+            onSuccess={finishLogin}
             onBack={() => {
               setShowTwoFactor(false);
               clearTwoFactorPending();
@@ -248,7 +199,13 @@ export function LoginContent({ loginMode = 'universal' }: LoginContentProps) {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-5">
+          {errors.form && (
+            <div role="alert" className="mb-5 rounded-xl border border-error-200 bg-error-50 px-4 py-3 text-sm text-error-700">
+              {errors.form}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-5" noValidate>
             {/* Email Field */}
             <Input
               label="Email Address"
@@ -256,6 +213,10 @@ export function LoginContent({ loginMode = 'universal' }: LoginContentProps) {
               value={formData.email}
               onChange={(e) => setFormData({ ...formData, email: e.target.value })}
               placeholder="you@example.com"
+              autoComplete="email"
+              autoCapitalize="none"
+              spellCheck={false}
+              autoFocus
               disabled={isLoading}
               error={errors.email}
               icon={<Mail className="w-5 h-5" />}
@@ -268,22 +229,16 @@ export function LoginContent({ loginMode = 'universal' }: LoginContentProps) {
               type="password"
               value={formData.password}
               onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-              placeholder="••••••••"
+              placeholder="Your password"
+              autoComplete="current-password"
               disabled={isLoading}
               error={errors.password}
               icon={<Lock className="w-5 h-5" />}
               required
             />
 
-            {/* Remember Me & Forgot Password */}
-            <div className="flex items-center justify-between">
-              <label className="flex items-center">
-                <input
-                  type="checkbox"
-                  className="w-4 h-4 text-secondary-500 bg-sand-50 border-primary-300 rounded focus:ring-secondary-500"
-                />
-                <span className="ml-2 text-sm text-primary-700">Remember me</span>
-              </label>
+            {/* Sessions persist (with silent token refresh) until sign-out. */}
+            <div className="flex items-center justify-end -mt-2">
               <Link
                 href="/forgot-password"
                 className="text-sm text-secondary-600 hover:text-secondary-700 font-medium"

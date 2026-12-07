@@ -13,7 +13,8 @@ from django.contrib.auth import get_user_model
 from allauth.socialaccount.models import SocialApp
 from drf_spectacular.utils import extend_schema, OpenApiResponse, inline_serializer
 from rest_framework import serializers
-from apps.users.serializers import issue_token_pair
+from apps.users.serializers import issue_token_pair, UserProfileSerializer
+from django.contrib.auth.models import update_last_login
 from utils.decorators import api_ratelimit
 
 import jwt
@@ -217,6 +218,10 @@ def _exchange_apple_code(code: str, redirect_uri: str):
     return user_info, None
 
 
+class SocialEmailConflict(Exception):
+    """An account already exists for an email the provider did not verify."""
+
+
 def _get_or_create_social_user(provider: str, social_id: str, email: str,
                                 first_name: str = '', last_name: str = '',
                                 email_verified: bool = True, role: str = 'guest'):
@@ -243,16 +248,19 @@ def _get_or_create_social_user(provider: str, social_id: str, email: str,
     except User.DoesNotExist:
         pass
 
-    # 2. Try to find by email and link — only if provider email is verified
-    if email and email_verified:
-        try:
-            user = User.objects.get(email=email)
-            setattr(user, id_field, social_id)
-            user.save(update_fields=[id_field])
-            logger.info(f'Linked {provider} account (id={social_id}) to existing user {user.email}')
-            return user
-        except User.DoesNotExist:
-            pass
+    email = (email or '').strip().lower()
+    existing = User.objects.filter(email__iexact=email).first() if email else None
+
+    # 2. Link to an existing account — only if the provider verified the email
+    if existing is not None:
+        if not email_verified:
+            # Never silently take over an account via an unverified email,
+            # and never try to create a duplicate (IntegrityError -> 500).
+            raise SocialEmailConflict()
+        setattr(existing, id_field, social_id)
+        existing.save(update_fields=[id_field])
+        logger.info(f'Linked {provider} account (id={social_id}) to existing user {existing.email}')
+        return existing
 
     # 3. Create new user
     if not email:
@@ -268,7 +276,8 @@ def _get_or_create_social_user(provider: str, social_id: str, email: str,
         first_name=first_name or '',
         last_name=last_name or '',
         role=role,
-        is_verified=True,  # Social accounts are pre-verified
+        active_profile='host' if role == 'host' else 'guest',
+        is_verified=bool(email_verified),  # Trust the provider only if it verified the email
         **{id_field: social_id},
     )
     return user
@@ -396,27 +405,31 @@ def social_login(request, provider):
         return Response({'detail': 'No social ID returned by provider'}, status=status.HTTP_401_UNAUTHORIZED)
 
     # ── Get or create user ───────────────────────────────────────
-    user = _get_or_create_social_user(provider, social_id, email, first_name, last_name, email_verified=email_verified, role=requested_role)
+    try:
+        user = _get_or_create_social_user(provider, social_id, email, first_name, last_name, email_verified=email_verified, role=requested_role)
+    except SocialEmailConflict:
+        return Response(
+            {'detail': 'An account with this email already exists. Sign in with your email and password instead.'},
+            status=status.HTTP_409_CONFLICT,
+        )
     if not user:
         return Response(
             {'detail': 'Unable to create or find user account. An email address is required.'},
             status=status.HTTP_400_BAD_REQUEST,
         )
 
+    if not user.is_active:
+        return Response(
+            {'detail': 'This account has been deactivated. Please contact support.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
     # ── Issue JWT ────────────────────────────────────────────────
     token_pair = issue_token_pair(user)
+    update_last_login(None, user)
 
     return Response({
         'access': token_pair['access'],
         'refresh': token_pair['refresh'],
-        'user': {
-            'id': user.id,
-            'email': user.email,
-            'username': getattr(user, 'username', ''),
-            'first_name': user.first_name,
-            'last_name': user.last_name,
-            'role': getattr(user, 'role', 'guest'),
-            'is_verified': getattr(user, 'is_verified', False),
-            'two_factor_enabled': getattr(user, 'two_factor_enabled', False),
-        },
+        'user': UserProfileSerializer(user).data,
     })

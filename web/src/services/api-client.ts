@@ -1,9 +1,5 @@
 import axios, { AxiosInstance } from 'axios';
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || (process.env.NODE_ENV === 'production' ? 'https://api.zimlegend.online' : 'http://localhost:8000');
-
-// Remove any trailing /api/v1 from the base URL to prevent duplication
-const cleanBaseUrl = API_BASE_URL.replace(/\/api\/v1\/?$/, '');
+import { API_BASE_URL, clearTokens, getValidAccessToken, refreshAccessToken } from '@/lib/auth-tokens';
 
 class ApiClient {
   private client: AxiosInstance;
@@ -20,46 +16,47 @@ class ApiClient {
 
   constructor() {
     this.client = axios.create({
-      baseURL: `${cleanBaseUrl}/api/v1`,
+      baseURL: API_BASE_URL,
       headers: {
         'Content-Type': 'application/json',
       },
     });
 
-    // Request interceptor
-    this.client.interceptors.request.use((config) => {
-      const token = localStorage.getItem('access_token');
+    // Request interceptor: attach a fresh token (renewing it if about to expire)
+    this.client.interceptors.request.use(async (config) => {
+      if (config.url?.includes('/auth/refresh/')) return config;
+      const token = await getValidAccessToken();
       if (token) {
         config.headers.Authorization = `Bearer ${token}`;
       }
       return config;
     });
 
-    // Response interceptor
+    // Response interceptor: on 401, refresh once (shared across concurrent
+    // requests) and replay; only sign the user out if the session is dead.
     this.client.interceptors.response.use(
       (response) => response,
       async (error) => {
         const originalRequest = error.config;
+        const isAuthCall = /\/auth\/(login|refresh|login\/2fa)\//.test(originalRequest?.url || '');
 
-        if (error.response?.status === 401 && !originalRequest._retry) {
+        if (error.response?.status === 401 && originalRequest && !originalRequest._retry && !isAuthCall) {
           originalRequest._retry = true;
-
+          let access: string | null = null;
           try {
-            const refreshToken = localStorage.getItem('refresh_token');
-            const response = await this.client.post('/auth/refresh/', {
-              refresh: refreshToken,
-            });
-
-            const { access } = response.data;
-            localStorage.setItem('access_token', access);
-
+            access = await refreshAccessToken();
+          } catch {
+            return Promise.reject(error); // network problem: don't log out
+          }
+          if (access) {
             originalRequest.headers.Authorization = `Bearer ${access}`;
             return this.client(originalRequest);
-          } catch (refreshError) {
-            localStorage.removeItem('access_token');
-            localStorage.removeItem('refresh_token');
-            window.location.href = '/login';
-            return Promise.reject(refreshError);
+          }
+          await clearTokens();
+          try { localStorage.removeItem('auth-storage'); } catch { /* ignore */ }
+          if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+            const redirect = encodeURIComponent(window.location.pathname);
+            window.location.href = `/login?expired=1&redirect=${redirect}`;
           }
         }
 

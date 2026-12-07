@@ -1,150 +1,141 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { User } from '@/types';
+import { queryClient } from '@/services/query-client';
+import {
+  API_BASE_URL as API_BASE,
+  clearTokens,
+  decodeJwt,
+  extractApiError,
+  getAccessToken,
+  getRefreshToken,
+  getValidAccessToken,
+  isTokenFresh,
+  refreshAccessToken,
+  setTokens,
+} from '@/lib/auth-tokens';
 
-// ── JWT helpers ───────────────────────────────────────────────────────────────
+// ── Proactive refresh timer ─────────────────────────────────────────────────
+// Instead of logging people out when the access token expires, renew it a
+// minute before expiry. Users are only signed out when the refresh token
+// itself is no longer valid.
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** Decode a JWT payload without verification (browser-side only). */
-function decodeJwtPayload(token: string): Record<string, unknown> | null {
-  try {
-    const base64 = token.split('.')[1];
-    return JSON.parse(atob(base64));
-  } catch {
-    return null;
+function clearRefreshTimer() {
+  if (refreshTimer) {
+    clearTimeout(refreshTimer);
+    refreshTimer = null;
   }
 }
 
-/** Returns the number of milliseconds until the token expires, or 0 if already expired. */
-function msUntilExpiry(token: string): number {
-  const payload = decodeJwtPayload(token);
-  if (!payload || typeof payload.exp !== 'number') return 0;
-  return Math.max(0, payload.exp * 1000 - Date.now());
-}
-
-/** True when the token exists AND is not yet expired. */
-function isTokenAlive(token: string | null): boolean {
-  if (!token) return false;
-  return msUntilExpiry(token) > 0;
-}
-
-function getCookieValue(name: string): string | null {
-  if (typeof document === 'undefined') return null;
-
-  const cookie = document.cookie
-    .split('; ')
-    .find((entry) => entry.startsWith(`${name}=`));
-
-  return cookie ? decodeURIComponent(cookie.split('=').slice(1).join('=')) : null;
-}
-
-function getAccessTokenFromClient(): string | null {
-  if (typeof window === 'undefined') return null;
-
-  const localToken = localStorage.getItem('access_token');
-  if (localToken) return localToken;
-
-  const cookieToken = getCookieValue('access_token');
-  if (cookieToken) {
-    localStorage.setItem('access_token', cookieToken);
-    return cookieToken;
-  }
-
-  return null;
-}
-
-async function clearClientSessionStorage() {
-  if (typeof window === 'undefined') return;
-
-  localStorage.removeItem('access_token');
-  localStorage.removeItem('refresh_token');
-
-  fetch('/api/auth/clear-cookie', { method: 'POST' }).catch(() => { });
-  document.cookie = 'access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
-  document.cookie = 'access_token=; path=/; max-age=0';
-
-  try { localStorage.removeItem('auth-storage'); } catch { }
-}
-
-// ── Auto-logout timer ─────────────────────────────────────────────────────────
-let _expiryTimer: ReturnType<typeof setTimeout> | null = null;
-
-function clearExpiryTimer() {
-  if (_expiryTimer) {
-    clearTimeout(_expiryTimer);
-    _expiryTimer = null;
-  }
-}
-
-/** Schedule an auto-logout just after the access token expires. */
-function scheduleAutoLogout(token: string) {
-  clearExpiryTimer();
-  const ms = msUntilExpiry(token);
-  if (ms <= 0) return; // already expired – caller should log out immediately
-  // Add a 2-second buffer so the token is definitely expired when we act
-  _expiryTimer = setTimeout(() => {
-    // Trigger the store's logout action
-    useAuthStore.getState().logout();
-    // Redirect to login
-    if (typeof window !== 'undefined') {
-      window.location.replace('/login?expired=1');
+function scheduleRefresh(access: string | null) {
+  clearRefreshTimer();
+  if (typeof window === 'undefined' || !access) return;
+  const exp = decodeJwt(access)?.exp;
+  if (typeof exp !== 'number') return;
+  const delay = Math.max(5_000, exp * 1000 - Date.now() - 60_000);
+  // setTimeout overflows above ~24.8 days; cap and re-check.
+  refreshTimer = setTimeout(async () => {
+    try {
+      const next = await refreshAccessToken();
+      if (next) {
+        scheduleRefresh(next);
+      } else {
+        useAuthStore.getState().logout();
+        window.location.replace('/login?expired=1');
+      }
+    } catch {
+      // Network blip: try again shortly.
+      scheduleRefresh(getAccessToken());
     }
-  }, ms + 2000);
+  }, Math.min(delay, 2_000_000_000));
 }
 
-interface TwoFactorRequired {
+export class AuthError extends Error {
+  fieldErrors: Record<string, string>;
+  status?: number;
+  twoFactorRequired?: boolean;
+  constructor(message: string, fieldErrors: Record<string, string> = {}, status?: number) {
+    super(message);
+    this.fieldErrors = fieldErrors;
+    this.status = status;
+  }
+}
+
+async function readJson(response: Response): Promise<any> {
+  try {
+    return await response.json();
+  } catch {
+    return {};
+  }
+}
+
+async function toAuthError(response: Response, fallback: string): Promise<AuthError> {
+  if (response.status === 429) {
+    return new AuthError('Too many attempts. Please wait a minute and try again.', {}, 429);
+  }
+  if (response.status >= 500) {
+    return new AuthError('Our servers are having trouble right now. Please try again shortly.', {}, response.status);
+  }
+  const { message, fieldErrors } = extractApiError(await readJson(response), fallback);
+  return new AuthError(message, fieldErrors, response.status);
+}
+
+async function postJson(path: string, body: unknown, token?: string | null) {
+  try {
+    return await fetch(`${API_BASE}${path}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(body ?? {}),
+    });
+  } catch {
+    throw new AuthError('Can’t reach StayAfrica. Check your internet connection and try again.');
+  }
+}
+
+interface TwoFactorPending {
   two_factor_required: true;
   email: string;
   password: string;
+}
+
+export interface RegisterPayload {
+  email: string;
+  password: string;
+  first_name: string;
+  last_name: string;
+  phone_number: string;
+  phone_country?: string;
+  country_of_residence: string;
+  role: 'guest' | 'host';
 }
 
 interface AuthState {
   user: User | null;
   isLoading: boolean;
   isAuthenticated: boolean;
-  twoFactorPending: TwoFactorRequired | null;
+  twoFactorPending: TwoFactorPending | null;
   setUser: (user: User | null) => void;
   setLoading: (loading: boolean) => void;
+  /** Store tokens + user from any successful auth response (login, 2FA, social). */
+  completeLogin: (data: { access: string; refresh: string; user?: User }) => Promise<User | null>;
   login: (email: string, password: string) => Promise<User>;
-  loginWith2FA: (email: string, password: string, token: string) => Promise<void>;
-  loginWithBackupCode: (email: string, password: string, backupCode: string) => Promise<void>;
+  loginWith2FA: (email: string, password: string, token: string) => Promise<User | null>;
+  loginWithBackupCode: (email: string, password: string, backupCode: string) => Promise<User | null>;
   clearTwoFactorPending: () => void;
-  register: (userData: any) => Promise<void>;
+  register: (userData: RegisterPayload) => Promise<User | null>;
   logout: () => void;
-  updateProfile: (userData: Partial<User>) => Promise<void>;
+  updateProfile: (userData: Partial<User> & { phone_country?: string }) => Promise<void>;
   upgradeToHost: () => Promise<User>;
   switchProfile: (mode: 'guest' | 'host') => Promise<void>;
-  fetchUserProfile: (token: string) => Promise<void>;
+  fetchUserProfile: (token?: string | null) => Promise<void>;
   initializeAuth: () => Promise<void>;
 }
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL
-  ? `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/v1`
-  : (typeof window !== 'undefined' && window.location.origin.includes('localhost')
-    ? 'http://localhost:8000/api/v1'
-    : 'https://api.stayafrica.app/api/v1');
-
-const setSession = async (access: string, refresh: string) => {
-  if (typeof window === 'undefined') return;
-
-  localStorage.setItem('access_token', access);
-  localStorage.setItem('refresh_token', refresh);
-
-  // Schedule auto-logout when this token expires
-  scheduleAutoLogout(access);
-
-  // Set cookie server-side so middleware/SSR see it immediately
-  try {
-    await fetch('/api/auth/set-cookie', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: access, maxAge: 60 * 60 * 24 }),
-    });
-  } catch (e) {
-    // Fallback: set client cookie
-    const isSecure = window.location.protocol === 'https:';
-    document.cookie = `access_token=${access}; path=/; max-age=86400; SameSite=Lax${isSecure ? '; Secure' : ''}`;
-  }
-};
+let initPromise: Promise<void> | null = null;
 
 export const useAuthStore = create<AuthState>()(
   persist(
@@ -155,270 +146,178 @@ export const useAuthStore = create<AuthState>()(
       twoFactorPending: null,
 
       setUser: (user) => set({ user, isAuthenticated: !!user }),
-
       setLoading: (isLoading) => set({ isLoading }),
-
       clearTwoFactorPending: () => set({ twoFactorPending: null }),
 
-      fetchUserProfile: async (token: string) => {
+      completeLogin: async ({ access, refresh, user }) => {
+        await setTokens(access, refresh);
+        scheduleRefresh(access);
+        if (user) {
+          set({ user, isAuthenticated: true, isLoading: false, twoFactorPending: null });
+          return user;
+        }
+        set({ twoFactorPending: null });
+        await get().fetchUserProfile(access);
+        return get().user;
+      },
+
+      fetchUserProfile: async (tokenArg) => {
+        const token = tokenArg || (await getValidAccessToken());
+        if (!token) {
+          set({ user: null, isAuthenticated: false, isLoading: false });
+          return;
+        }
         try {
-          const response = await fetch(`${API_BASE}/users/profile/`, {
+          let response = await fetch(`${API_BASE}/users/profile/`, {
             headers: { Authorization: `Bearer ${token}` },
           });
-
-          if (response.ok) {
-            const userData = await response.json();
-            set({ user: userData, isAuthenticated: true, isLoading: false });
-          } else {
-            await clearClientSessionStorage();
-            set({ user: null, isAuthenticated: false, isLoading: false });
+          if (response.status === 401) {
+            const renewed = await refreshAccessToken().catch(() => null);
+            if (renewed) {
+              response = await fetch(`${API_BASE}/users/profile/`, {
+                headers: { Authorization: `Bearer ${renewed}` },
+              });
+            }
           }
-        } catch (error) {
-          console.error('Failed to fetch user profile:', error);
-          await clearClientSessionStorage();
-          set({ user: null, isAuthenticated: false, isLoading: false });
+          if (response.ok) {
+            set({ user: await response.json(), isAuthenticated: true, isLoading: false });
+            scheduleRefresh(getAccessToken());
+          } else if (response.status === 401 || response.status === 403) {
+            await clearTokens();
+            set({ user: null, isAuthenticated: false, isLoading: false });
+          } else {
+            // Server error: keep the cached user rather than logging out.
+            set({ isAuthenticated: !!get().user, isLoading: false });
+          }
+        } catch {
+          // Offline: keep the cached session; requests will retry later.
+          set({ isAuthenticated: !!get().user, isLoading: false });
         }
       },
 
       initializeAuth: async () => {
         if (typeof window === 'undefined') return;
-
-        const token = getAccessTokenFromClient();
-        if (token && isTokenAlive(token)) {
-          // Set cookie for middleware
-          const isSecure = window.location.protocol === 'https:';
-          document.cookie = `access_token=${token}; path=/; max-age=86400; SameSite=Lax${isSecure ? '; Secure' : ''}`;
-          // Schedule auto-logout when the token expires
-          scheduleAutoLogout(token);
-          await get().fetchUserProfile(token);
-        } else {
-          // Token missing or expired – clean up
-          if (token) {
-            await clearClientSessionStorage();
+        if (initPromise) return initPromise;
+        initPromise = (async () => {
+          const access = getAccessToken();
+          const refresh = getRefreshToken();
+          if (!access && !refresh) {
+            set({ user: null, isAuthenticated: false, isLoading: false });
+            return;
           }
-          set({ user: null, isAuthenticated: false, isLoading: false });
-        }
+          if (isTokenFresh(access) && get().user) {
+            // Cached user + good token: render immediately, revalidate quietly.
+            set({ isAuthenticated: true, isLoading: false });
+            scheduleRefresh(access);
+            void get().fetchUserProfile(access);
+            return;
+          }
+          await get().fetchUserProfile();
+        })().finally(() => {
+          initPromise = null;
+        });
+        return initPromise;
       },
 
-      login: async (email: string, password: string) => {
-        try {
-          const response = await fetch(`${API_BASE}/auth/login/`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, password }),
-          });
+      login: async (email, password) => {
+        const response = await postJson('/auth/login/', { email: email.trim(), password });
+        if (!response.ok) throw await toAuthError(response, 'Incorrect email or password.');
 
-          const data = await response.json();
-
-          if (response.ok) {
-            // Check if 2FA is required
-            if (data.two_factor_required) {
-              set({ twoFactorPending: { two_factor_required: true, email, password } });
-              const err = new Error('2FA_REQUIRED');
-              (err as any).twoFactorRequired = true;
-              throw err;
-            }
-
-            const { access, refresh, user: userData } = data;
-            await setSession(access, refresh);
-            set({ user: userData, isAuthenticated: true, twoFactorPending: null });
-            return userData;
-          } else {
-            // Handle specific HTTP status codes
-            if (response.status === 429) {
-              throw new Error('Too many login attempts. Please wait a moment and try again.');
-            }
-            throw new Error(data.detail || data.non_field_errors?.[0] || 'Login failed. Please check your credentials.');
-          }
-        } catch (error) {
-          throw error;
+        const data = await readJson(response);
+        if (data.two_factor_required) {
+          set({ twoFactorPending: { two_factor_required: true, email: email.trim(), password } });
+          const err = new AuthError('2FA_REQUIRED');
+          err.twoFactorRequired = true;
+          throw err;
         }
+        const user = await get().completeLogin(data);
+        if (!user) throw new AuthError('Signed in, but we could not load your profile. Please refresh.');
+        return user;
       },
 
-      loginWith2FA: async (email: string, password: string, token: string) => {
-        try {
-          const response = await fetch(`${API_BASE}/auth/login/2fa/`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, password, token }),
-          });
-
-          if (response.ok) {
-            const { access, refresh, user: userData } = await response.json();
-            await setSession(access, refresh);
-            set({ user: userData, isAuthenticated: true, twoFactorPending: null });
-          } else {
-            const error = await response.json();
-            throw new Error(error.detail || '2FA verification failed');
-          }
-        } catch (error) {
-          throw error;
-        }
+      loginWith2FA: async (email, password, token) => {
+        const response = await postJson('/auth/login/2fa/', { email, password, token });
+        if (!response.ok) throw await toAuthError(response, 'That code didn’t work. Please try again.');
+        return get().completeLogin(await readJson(response));
       },
 
-      loginWithBackupCode: async (email: string, password: string, backupCode: string) => {
-        try {
-          const response = await fetch(`${API_BASE}/auth/login/2fa/`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, password, backup_code: backupCode }),
-          });
-
-          if (response.ok) {
-            const { access, refresh, user: userData } = await response.json();
-            await setSession(access, refresh);
-            set({ user: userData, isAuthenticated: true, twoFactorPending: null });
-          } else {
-            const error = await response.json();
-            throw new Error(error.detail || 'Backup code verification failed');
-          }
-        } catch (error) {
-          throw error;
-        }
+      loginWithBackupCode: async (email, password, backupCode) => {
+        const response = await postJson('/auth/login/2fa/', { email, password, backup_code: backupCode });
+        if (!response.ok) throw await toAuthError(response, 'That backup code didn’t work.');
+        return get().completeLogin(await readJson(response));
       },
 
-      register: async (userData: any) => {
-        try {
-          const response = await fetch(`${API_BASE}/users/register/`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(userData),
-          });
-
-          if (response.ok) {
-            const data = await response.json();
-            const { access, refresh } = data;
-            await setSession(access, refresh);
-            // Backend returns user fields at top level alongside tokens
-            const { access: _a, refresh: _r, ...userData2 } = data;
-            set({ user: userData2 as User, isAuthenticated: true });
-          } else {
-            const errorData = await response.json();
-            // Throw a rich error with field-specific details for toast display
-            const err = new Error(errorData.detail || 'Registration failed') as Error & { fieldErrors?: Record<string, unknown> };
-            err.fieldErrors = errorData;
-            throw err;
-          }
-        } catch (error) {
-          throw error;
-        }
+      register: async (userData) => {
+        const response = await postJson('/users/register/', userData);
+        if (!response.ok) throw await toAuthError(response, 'We couldn’t create your account. Please check the form.');
+        const data = await readJson(response);
+        const { access, refresh, user, ...flatUser } = data;
+        return get().completeLogin({ access, refresh, user: (user ?? flatUser) as User });
       },
 
       logout: () => {
         if (typeof window === 'undefined') return;
-
-        clearExpiryTimer();
-        clearClientSessionStorage();
-
-        set({ user: null, isAuthenticated: false, isLoading: false });
+        clearRefreshTimer();
+        void clearTokens();
+        // Don't leave the previous user's bookings/messages in the cache.
+        queryClient.clear();
+        set({ user: null, isAuthenticated: false, isLoading: false, twoFactorPending: null });
       },
 
-      updateProfile: async (userData: Partial<User>) => {
-        try {
-          const token = getAccessTokenFromClient();
-          const response = await fetch(`${API_BASE}/users/profile/`, {
-            method: 'PUT',
-            headers: {
-              Authorization: `Bearer ${token}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(userData),
-          });
-
-          if (response.ok) {
-            const updated = await response.json();
-            set({ user: updated });
-          } else {
-            const error = await response.json();
-            throw new Error(error.detail || 'Profile update failed');
-          }
-        } catch (error) {
-          throw error;
-        }
+      updateProfile: async (userData) => {
+        const token = await getValidAccessToken();
+        const response = await fetch(`${API_BASE}/users/profile/`, {
+          method: 'PATCH',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(userData),
+        });
+        if (!response.ok) throw await toAuthError(response, 'Profile update failed');
+        set({ user: await response.json() });
       },
 
       upgradeToHost: async () => {
-        const token = getAccessTokenFromClient();
-        if (!token) {
-          throw new Error('Not authenticated');
-        }
-
-        const response = await fetch(`${API_BASE}/users/upgrade_to_host/`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-        });
-
-        if (!response.ok) {
-          const error = await response.json();
-          throw new Error(error.detail || 'Upgrade failed');
-        }
-
-        const data = await response.json();
-        if (data.access && data.refresh) {
-          await setSession(data.access, data.refresh);
+        const token = await getValidAccessToken();
+        if (!token) throw new AuthError('Please sign in again.');
+        const response = await postJson('/users/upgrade_to_host/', {}, token);
+        if (!response.ok) throw await toAuthError(response, 'Upgrade failed');
+        const data = await readJson(response);
+        if (data.access) {
+          await setTokens(data.access, data.refresh);
+          scheduleRefresh(data.access);
         }
         const updatedUser = data.user || data;
         set({ user: updatedUser, isAuthenticated: true });
         return updatedUser;
       },
 
-      switchProfile: async (mode: 'guest' | 'host') => {
-        const token = getAccessTokenFromClient();
-        if (!token) throw new Error('Not authenticated');
-
-        const response = await fetch(`${API_BASE}/users/switch_profile/`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ profile: mode }),
-        });
-
-        if (!response.ok) {
-          const error = await response.json();
-          throw new Error(error.error || error.detail || 'Failed to switch profile');
+      switchProfile: async (mode) => {
+        const token = await getValidAccessToken();
+        if (!token) throw new AuthError('Please sign in again.');
+        const response = await postJson('/users/switch_profile/', { profile: mode }, token);
+        if (!response.ok) throw await toAuthError(response, 'Failed to switch profile');
+        const data = await readJson(response);
+        if (data.access) {
+          await setTokens(data.access, data.refresh);
+          scheduleRefresh(data.access);
         }
-
-        const data = await response.json();
-        if (data.access && data.refresh) {
-          await setSession(data.access, data.refresh);
-        }
-        const updatedUser = data.user || data;
-        set({ user: updatedUser, isAuthenticated: true });
+        set({ user: data.user || get().user, isAuthenticated: true });
       },
     }),
     {
       name: 'auth-storage',
       partialize: (state) => ({ user: state.user }), // Only persist user data
-    }
-  )
+    },
+  ),
 );
 
-// Hook for easy access to auth methods
+/**
+ * Hook for components. Kicks off (deduplicated) session restoration on first
+ * use; `isLoading` stays true until we know whether the user is signed in.
+ */
 export const useAuth = () => {
   const store = useAuthStore();
-
   if (typeof window !== 'undefined' && store.isLoading) {
-    const token = getAccessTokenFromClient();
-
-    if (store.user && isTokenAlive(token)) {
-      // Zustand rehydrated a user AND the token is still valid.
-      // Mark authenticated immediately so ProtectedRoute doesn't flash-redirect.
-      scheduleAutoLogout(token!);
-      useAuthStore.setState({ isAuthenticated: true, isLoading: false });
-    } else if (store.user && !isTokenAlive(token)) {
-      // User was persisted but the token is gone or expired — force logout.
-      clearClientSessionStorage();
-      useAuthStore.setState({ user: null, isAuthenticated: false, isLoading: false });
-    } else {
-      // No persisted user — run full initialization (fetch profile etc.)
-      store.initializeAuth();
-    }
+    void store.initializeAuth();
   }
-
   return store;
 };

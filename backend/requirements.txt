@@ -29,6 +29,7 @@ django-unfold==0.81.0
 djangorestframework-simplejwt==5.5.1
 drf-spectacular==0.26.5
 django-otp==1.5.0
+pyotp==2.9.0
 qrcode==7.4.2
 django-allauth==0.61.1
 dj-rest-auth==5.0.2
@@ -49,6 +50,9 @@ cryptography==41.0.7
 
 # HTTP
 requests==2.31.0
+
+# Phone number parsing / validation (libphonenumber)
+phonenumbers>=9.0,<10  # keep metadata fresh: number ranges change often
 
 # Payment SDKs
 stripe==14.1.0

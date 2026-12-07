@@ -48,10 +48,9 @@ def validate_booking_dates(check_in, check_out):
 
 
 def validate_phone_number(value):
-    """Validate phone number format"""
-    pattern = r'^\+?1?\d{9,15}$'
-    if not re.match(pattern, value):
-        raise ValidationError("Phone number must be between 9 and 15 digits")
+    """Validate phone number format (any country, any common formatting)."""
+    from utils.phone import validate_phone_number as _validate
+    _validate(value)
 
 
 def validate_price(value):

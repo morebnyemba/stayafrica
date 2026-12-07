@@ -39,16 +39,58 @@ class CustomTokenObtainPairView(TokenObtainPairView):
     serializer_class = CustomTokenObtainPairSerializer
     throttle_classes = [LoginRateThrottle, AnonLoginRateThrottle]
 
+
+def _mutable_data(request):
+    """Return a plain, mutable dict copy of request.data (QueryDicts are immutable)."""
+    data = request.data
+    if hasattr(data, 'dict'):
+        # QueryDict (form / multipart): keep files, flatten single values.
+        copied = data.copy()
+        return copied
+    return dict(data)
+
+
 class UserViewSet(viewsets.ModelViewSet):
     queryset = User.objects.all()
     serializer_class = UserSerializer
     permission_classes = [IsAuthenticated]
     lookup_value_regex = r'\d+'  # Only match numeric IDs, so /users/verification/ won't conflict
-    
+
+    def get_queryset(self):
+        user = self.request.user
+        if user.is_authenticated and user.is_staff:
+            return User.objects.all()
+        if user.is_authenticated:
+            # Regular users can only ever see / modify themselves.
+            return User.objects.filter(pk=user.pk)
+        return User.objects.none()
+
+    def get_serializer_class(self):
+        user = self.request.user
+        if self.action in ('retrieve', 'update', 'partial_update') and not (
+            user.is_authenticated and user.is_staff
+        ):
+            return UserProfileSerializer
+        return super().get_serializer_class()
+
     def get_permissions(self):
         if self.action in ['create', 'register']:
             return [AllowAny()]
+        if self.action in ['list', 'destroy']:
+            return [IsAdminUser()]
         return super().get_permissions()
+
+    def get_throttles(self):
+        if self.action in ('register', 'request_password_reset', 'confirm_password_reset', 'verify_email'):
+            return [AnonLoginRateThrottle()]
+        return super().get_throttles()
+
+    def create(self, request, *args, **kwargs):
+        # Staff create users from the admin dashboard; everybody else goes
+        # through the same validated path as /users/register/.
+        if request.user.is_authenticated and request.user.is_staff:
+            return super().create(request, *args, **kwargs)
+        return self.register(request)
     
     @action(detail=False, methods=['get', 'put', 'patch'], permission_classes=[IsAuthenticated])
     def profile(self, request):
@@ -60,15 +102,13 @@ class UserViewSet(viewsets.ModelViewSet):
             return Response(serializer.data)
         
         try:
-            # Sanitize text inputs
-            if 'bio' in request.data:
-                request.data['bio'] = sanitize_input(request.data['bio'])
-            if 'first_name' in request.data:
-                request.data['first_name'] = sanitize_input(request.data['first_name'])
-            if 'last_name' in request.data:
-                request.data['last_name'] = sanitize_input(request.data['last_name'])
-            
-            serializer = UserProfileSerializer(user, data=request.data, partial=True)
+            # Sanitize text inputs (copy first: request.data may be immutable)
+            data = _mutable_data(request)
+            for field in ('bio', 'first_name', 'last_name'):
+                if field in data and isinstance(data[field], str):
+                    data[field] = sanitize_input(data[field])
+
+            serializer = UserProfileSerializer(user, data=data, partial=True)
             if serializer.is_valid():
                 with transaction.atomic():
                     updated_user = serializer.save()
@@ -146,77 +186,92 @@ class UserViewSet(viewsets.ModelViewSet):
     @log_action('register_user')
     def register(self, request):
         """Register new user with validation"""
-        # Sanitize inputs
-        if 'email' in request.data:
-            request.data['email'] = request.data['email'].lower().strip()
-        if 'username' in request.data:
-            request.data['username'] = sanitize_input(request.data['username'])
-        if 'first_name' in request.data:
-            request.data['first_name'] = sanitize_input(request.data['first_name'])
-        if 'last_name' in request.data:
-            request.data['last_name'] = sanitize_input(request.data['last_name'])
-        
-        # Validate password strength
-        password = request.data.get('password')
-        if password:
-            try:
-                validate_password(password)
-            except ValidationError as e:
-                return Response(
-                    {'password': list(e.messages)},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-        
-        serializer = UserSerializer(data=request.data)
-        if serializer.is_valid():
-            try:
-                with transaction.atomic():
-                    user = serializer.save()
-                    
-                    # Send verification email if Celery is available
-                    if CELERY_AVAILABLE and send_verification_email:
+        data = _mutable_data(request)
+        if isinstance(data.get('email'), str):
+            data['email'] = data['email'].lower().strip()
+        for field in ('username', 'first_name', 'last_name'):
+            if isinstance(data.get(field), str):
+                data[field] = sanitize_input(data[field])
+        # Self-service sign-up defaults to a guest account.
+        if not data.get('role'):
+            data['role'] = 'guest'
+
+        serializer = UserSerializer(data=data, context=self.get_serializer_context())
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        # Validate password strength (with the user's own details so the
+        # similarity validator can reject e.g. "john.smith2024").
+        password = data.get('password')
+        try:
+            validate_password(
+                password,
+                User(
+                    email=serializer.validated_data.get('email', ''),
+                    first_name=serializer.validated_data.get('first_name', ''),
+                    last_name=serializer.validated_data.get('last_name', ''),
+                ),
+            )
+        except ValidationError as e:
+            return Response(
+                {'password': list(e.messages)},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            with transaction.atomic():
+                user = serializer.save()
+                
+                # Queue the verification email only once the user row is
+                # committed, so the worker can always find it.
+                if CELERY_AVAILABLE and send_verification_email:
+                    def _queue_verification(user_id=user.id):
                         try:
-                            send_verification_email.delay(user.id)
+                            send_verification_email.delay(user_id)
                         except Exception as e:
                             logger.warning(f"Could not queue verification email: {e}")
-                    else:
-                        logger.info("Celery not available, skipping verification email")
-                    
-                    # Log the action
-                    from django.contrib.contenttypes.models import ContentType
-                    content_type = ContentType.objects.get_for_model(User)
-                    AuditLoggerService.log_action(
-                        user=user,
-                        action='register',
-                        content_type=content_type,
-                        object_id=user.id,
-                        changes={'email': user.email, 'role': user.role}
-                    )
-            except Exception as e:
-                # Catch IntegrityError for duplicate email/username
-                error_str = str(e).lower()
-                if 'email' in error_str or 'unique' in error_str:
-                    return Response(
-                        {'email': ['An account with this email already exists.']},
-                        status=status.HTTP_400_BAD_REQUEST
-                    )
-                logger.error(f"Registration error: {e}", exc_info=True)
-                return Response(
-                    {'detail': 'Registration failed. Please try again.'},
-                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                    transaction.on_commit(_queue_verification)
+                else:
+                    logger.info("Celery not available, skipping verification email")
+                
+                # Log the action
+                from django.contrib.contenttypes.models import ContentType
+                content_type = ContentType.objects.get_for_model(User)
+                AuditLoggerService.log_action(
+                    user=user,
+                    action='register',
+                    content_type=content_type,
+                    object_id=user.id,
+                    changes={'email': user.email, 'role': user.role}
                 )
-            
-            logger.info(f"New user registered: {user.email}")
-            
-            # Generate JWT tokens for auto-login after registration
-            token_pair = issue_token_pair(user)
-            
-            response_data = serializer.data
-            response_data['access'] = token_pair['access']
-            response_data['refresh'] = token_pair['refresh']
-            
-            return Response(response_data, status=status.HTTP_201_CREATED)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            # Catch IntegrityError for duplicate email/username
+            error_str = str(e).lower()
+            if 'email' in error_str or 'unique' in error_str:
+                return Response(
+                    {'email': ['An account with this email already exists.']},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            logger.error(f"Registration error: {e}", exc_info=True)
+            return Response(
+                {'detail': 'Registration failed. Please try again.'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+        
+        logger.info(f"New user registered: {user.email}")
+        
+        # Generate JWT tokens for auto-login after registration
+        token_pair = issue_token_pair(user)
+        
+        profile_data = UserProfileSerializer(user).data
+        # User fields stay at top level for backwards compatibility with
+        # older app builds; newer clients read `user`.
+        response_data = dict(profile_data)
+        response_data['user'] = profile_data
+        response_data['access'] = token_pair['access']
+        response_data['refresh'] = token_pair['refresh']
+
+        return Response(response_data, status=status.HTTP_201_CREATED)
     
     @action(detail=False, methods=['post'], permission_classes=[AllowAny])
     def request_password_reset(self, request):
@@ -233,8 +288,8 @@ class UserViewSet(viewsets.ModelViewSet):
             )
         
         try:
-            user = User.objects.get(email=email)
-            
+            user = User.objects.get(email__iexact=email, is_active=True)
+
             # Generate reset token
             from utils.helpers import generate_verification_token
             reset_token = generate_verification_token()
@@ -515,16 +570,19 @@ class UserViewSet(viewsets.ModelViewSet):
         user_hash = hashlib.sha256(f"{user.id}{user.email}".encode()).hexdigest()[:16]
         stored_token = cache.get(f'reset_{user_hash}')
         
-        if token and stored_token and token != stored_token:
+        if user.is_verified:
+            return Response({'status': 'Account already verified'})
+
+        # A valid, matching token is always required — otherwise any logged-in
+        # user could mark themselves as verified.
+        if not token or not stored_token or token != stored_token:
             return Response(
                 {'error': 'Invalid or expired verification token'},
                 status=status.HTTP_400_BAD_REQUEST
             )
-        
-        # Token valid or no token required — clear from cache
-        if stored_token:
-            cache.delete(f'reset_{user_hash}')
-        
+
+        cache.delete(f'reset_{user_hash}')
+
         if not user.is_verified:
             user.is_verified = True
             user.save()

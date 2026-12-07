@@ -1,27 +1,28 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
-import { useAuth } from '@/store/auth-store';
+import { useAuthStore } from '@/store/auth-store';
+import { API_BASE_URL as API_BASE, extractApiError } from '@/lib/auth-tokens';
 import { Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import Link from 'next/link';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL
-  ? `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/v1`
-  : (typeof window !== 'undefined' && window.location.origin.includes('localhost')
-      ? 'http://localhost:8000/api/v1'
-      : 'https://api.zimlegend.online/api/v1');
 
 export default function OAuthCallbackPage() {
   const params = useParams();
   const searchParams = useSearchParams();
-  const { setUser } = useAuth();
+  const completeLogin = useAuthStore((s) => s.completeLogin);
+  // The auth code is single-use: never exchange it twice (React strict mode
+  // runs effects twice in development).
+  const handled = useRef(false);
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
   const [errorMessage, setErrorMessage] = useState('');
 
   const provider = params.provider as string;
 
   useEffect(() => {
+    if (handled.current) return;
+    handled.current = true;
     const handleCallback = async () => {
       const code = searchParams.get('code');
       const state = searchParams.get('state');
@@ -45,7 +46,7 @@ export default function OAuthCallbackPage() {
       // Validate CSRF state parameter
       const savedState = sessionStorage.getItem('oauth_state');
       sessionStorage.removeItem('oauth_state');
-      if (savedState && state !== savedState) {
+      if (!savedState || state !== savedState) {
         setStatus('error');
         setErrorMessage('Security validation failed (state mismatch). Please try again.');
         return;
@@ -70,41 +71,22 @@ export default function OAuthCallbackPage() {
 
         if (response.ok) {
           const data = await response.json();
-          const { access, refresh, user: userData } = data;
-
-          // Store tokens
-          localStorage.setItem('access_token', access);
-          localStorage.setItem('refresh_token', refresh);
-
-          // Set cookie for SSR/middleware
-          try {
-            await fetch('/api/auth/set-cookie', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ token: access, maxAge: 60 * 60 * 24 }),
-            });
-          } catch {
-            const isSecure = window.location.protocol === 'https:';
-            document.cookie = `access_token=${access}; path=/; max-age=86400; SameSite=Lax${isSecure ? '; Secure' : ''}`;
-          }
-
-          setUser(userData);
+          await completeLogin(data);
           setStatus('success');
 
           // Redirect to the page the user was trying to access, or dashboard
           const savedRedirect = localStorage.getItem('auth_redirect');
-          const destination = savedRedirect && savedRedirect.startsWith('/') ? savedRedirect : '/dashboard';
+          const destination =
+            savedRedirect && savedRedirect.startsWith('/') && !savedRedirect.startsWith('//')
+              ? savedRedirect
+              : '/dashboard';
           localStorage.removeItem('auth_redirect');
-          setTimeout(() => {
-            window.location.replace(destination);
-          }, 1500);
+          window.location.replace(destination);
         } else {
-          const errorData = await response.json();
+          const errorData = await response.json().catch(() => ({}));
           setStatus('error');
           setErrorMessage(
-            errorData.detail || 
-            errorData.non_field_errors?.[0] || 
-            `Failed to authenticate with ${provider}. Please try again.`
+            extractApiError(errorData, `Failed to authenticate with ${provider}. Please try again.`).message
           );
         }
       } catch (err) {
@@ -115,7 +97,7 @@ export default function OAuthCallbackPage() {
     };
 
     handleCallback();
-  }, [provider, searchParams, setUser]);
+  }, [provider, searchParams, completeLogin]);
 
   const providerName = provider.charAt(0).toUpperCase() + provider.slice(1);
 

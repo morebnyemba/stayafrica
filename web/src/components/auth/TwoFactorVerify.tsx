@@ -1,145 +1,138 @@
 'use client';
 
 import { useState } from 'react';
-import { toast } from 'react-hot-toast';
+import { ShieldCheck } from 'lucide-react';
+import { useAuthStore } from '@/store/auth-store';
+import type { User } from '@/types';
 
 interface TwoFactorVerifyProps {
   email: string;
   password: string;
-  onSuccess: (tokens: { access: string; refresh: string; user: any }) => void;
+  onSuccess: (user: User | null) => void;
   onBack: () => void;
 }
 
 export default function TwoFactorVerify({ email, password, onSuccess, onBack }: TwoFactorVerifyProps) {
+  const loginWith2FA = useAuthStore((s) => s.loginWith2FA);
+  const loginWithBackupCode = useAuthStore((s) => s.loginWithBackupCode);
   const [code, setCode] = useState('');
   const [useBackupCode, setUseBackupCode] = useState(false);
   const [backupCode, setBackupCode] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState('');
 
-  const handleVerify = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async (value: string, backup: boolean) => {
     setIsLoading(true);
-
+    setError('');
     try {
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/v1/auth/login/2fa/`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            email,
-            password,
-            ...(useBackupCode ? { backup_code: backupCode } : { token: code }),
-          }),
-        }
-      );
-
-      const data = await response.json();
-
-      if (response.ok) {
-        toast.success('Login successful!');
-        onSuccess(data);
-      } else {
-        toast.error(data.error || 'Verification failed');
-      }
-    } catch (error) {
-      toast.error('An error occurred. Please try again.');
+      const user = backup
+        ? await loginWithBackupCode(email, password, value.trim())
+        : await loginWith2FA(email, password, value);
+      onSuccess(user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Verification failed. Please try again.');
+      if (!backup) setCode('');
     } finally {
       setIsLoading(false);
     }
   };
 
+  const handleVerify = (e: React.FormEvent) => {
+    e.preventDefault();
+    void submit(useBackupCode ? backupCode : code, useBackupCode);
+  };
+
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-primary-900">Two-Factor Authentication</h2>
+    <div className="space-y-6 rounded-2xl border border-primary-100 bg-white p-6 shadow-elevated sm:p-8">
+      <div className="text-center">
+        <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-secondary-50">
+          <ShieldCheck className="h-6 w-6 text-secondary-600" />
+        </div>
+        <h2 className="text-2xl font-bold text-primary-900">Two-step verification</h2>
         <p className="mt-2 text-sm text-primary-500">
           {useBackupCode
-            ? 'Enter one of your backup codes'
-            : 'Enter the 6-digit code from your authenticator app'}
+            ? 'Enter one of the backup codes you saved when you turned on 2FA.'
+            : 'Enter the 6-digit code from your authenticator app.'}
         </p>
       </div>
 
-      <form onSubmit={handleVerify} className="space-y-4">
+      <form onSubmit={handleVerify} className="space-y-4" noValidate>
         {useBackupCode ? (
           <div>
-            <label htmlFor="backup-code" className="block text-sm font-medium text-primary-700 mb-2">
-              Backup Code
+            <label htmlFor="backup-code" className="mb-2 block text-sm font-medium text-primary-700">
+              Backup code
             </label>
             <input
               id="backup-code"
               type="text"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
               value={backupCode}
               onChange={(e) => setBackupCode(e.target.value)}
-              placeholder="xxxx-xxxx-xxxx-xxxx"
-              className="w-full rounded-md border border-primary-300 px-3 py-2"
-              required
+              placeholder="xxxxxxxx-xxxxxxxx"
+              aria-invalid={!!error}
+              className="h-11 w-full rounded-lg border-2 border-neutral-300 px-3 font-mono focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
+              autoFocus
             />
           </div>
         ) : (
           <div>
-            <label htmlFor="code" className="block text-sm font-medium text-primary-700 mb-2">
-              Verification Code
+            <label htmlFor="code" className="mb-2 block text-sm font-medium text-primary-700">
+              Verification code
             </label>
             <input
               id="code"
               type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]*"
               maxLength={6}
               value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+              onChange={(e) => {
+                const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                setCode(digits);
+                // Submit automatically once all six digits are in.
+                if (digits.length === 6 && !isLoading) void submit(digits, false);
+              }}
               placeholder="000000"
-              className="w-full rounded-md border border-primary-300 px-3 py-2 text-center text-2xl tracking-widest"
-              required
+              aria-invalid={!!error}
+              className="h-14 w-full rounded-lg border-2 border-neutral-300 px-3 text-center text-2xl tracking-[0.5em] focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500"
+              autoFocus
             />
           </div>
         )}
 
+        {error && (
+          <p role="alert" className="text-sm text-error-600">
+            {error}
+          </p>
+        )}
+
         <button
           type="submit"
-          disabled={isLoading || (useBackupCode ? !backupCode : code.length !== 6)}
-          className="w-full rounded-md bg-orange-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-orange-500 disabled:opacity-50 disabled:cursor-not-allowed"
+          disabled={isLoading || (useBackupCode ? !backupCode.trim() : code.length !== 6)}
+          className="h-11 w-full rounded-lg bg-secondary-600 px-3 text-sm font-semibold text-white shadow-sm transition hover:bg-secondary-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {isLoading ? 'Verifying...' : 'Verify'}
+          {isLoading ? 'Verifying…' : 'Verify and sign in'}
         </button>
 
         <div className="flex items-center justify-between text-sm">
           <button
             type="button"
-            onClick={() => setUseBackupCode(!useBackupCode)}
-            className="text-orange-600 hover:text-orange-500"
+            onClick={() => {
+              setUseBackupCode(!useBackupCode);
+              setError('');
+            }}
+            className="font-medium text-secondary-700 hover:text-secondary-800"
           >
-            {useBackupCode ? 'Use authenticator app' : 'Use backup code'}
+            {useBackupCode ? 'Use authenticator app' : 'Use a backup code'}
           </button>
-          <button
-            type="button"
-            onClick={onBack}
-            className="text-primary-500 hover:text-primary-400"
-          >
-            ← Back to login
+          <button type="button" onClick={onBack} className="text-primary-500 hover:text-primary-700">
+            ← Back
           </button>
         </div>
       </form>
-
-      <div className="rounded-md bg-blue-50 p-4">
-        <div className="flex">
-          <div className="flex-shrink-0">
-            <svg className="h-5 w-5 text-blue-400" viewBox="0 0 20 20" fill="currentColor">
-              <path
-                fillRule="evenodd"
-                d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z"
-                clipRule="evenodd"
-              />
-            </svg>
-          </div>
-          <div className="ml-3 flex-1">
-            <p className="text-sm text-blue-700">
-              Lost access to your authenticator app? Use a backup code to sign in.
-            </p>
-          </div>
-        </div>
-      </div>
     </div>
   );
 }

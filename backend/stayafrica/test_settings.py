@@ -70,6 +70,7 @@ INSTALLED_APPS = [
     'apps.experiences',
     'apps.notifications',
     'apps.health',
+    'apps.support',
 ]
 
 MIDDLEWARE = [
@@ -123,6 +124,11 @@ REST_FRAMEWORK = {
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 20,
+    'DEFAULT_THROTTLE_RATES': {
+        'anon': '10000/hour',
+        'user': '10000/hour',
+        'login': '10000/minute',
+    },
     'EXCEPTION_HANDLER': 'utils.exception_handlers.custom_exception_handler',
 }
 

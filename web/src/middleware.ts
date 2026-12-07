@@ -19,9 +19,14 @@ const adminRoutes = ['/admin'];
 const authRoutes = ['/login', '/register'];
 
 // Helper function to decode JWT and check if it's still valid (not expired)
+function decodePayload(token: string): Record<string, any> {
+  const base64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+  return JSON.parse(atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4)));
+}
+
 function isTokenValid(token: string): boolean {
   try {
-    const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString());
+    const payload = decodePayload(token);
     // Check expiration — JWT exp is in seconds, Date.now() in milliseconds
     if (payload.exp && Date.now() >= payload.exp * 1000) {
       return false;
@@ -36,7 +41,7 @@ function isTokenValid(token: string): boolean {
 function isUserAdmin(token: string): boolean {
   try {
     // Decode JWT (without verification - just to read the payload)
-    const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString());
+    const payload = decodePayload(token);
     // User is admin if role is 'admin' OR is_staff is true (matches backend logic)
     return payload.role === 'admin' || payload.is_staff === true;
   } catch (error) {
@@ -46,7 +51,7 @@ function isUserAdmin(token: string): boolean {
 
 function getTokenPayload(token: string): Record<string, any> | null {
   try {
-    return JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString());
+    return decodePayload(token);
   } catch {
     return null;
   }
@@ -64,11 +69,12 @@ function getUserEmail(token: string): string | null {
 
 // Helper: delete expired cookie on any response (including redirects)
 function withExpiredCookieCleanup(
+  request: NextRequest,
   res: NextResponse,
   token: string | undefined,
   isAuthenticated: boolean
 ): NextResponse {
-  if (token && !isAuthenticated) {
+  if (token && !isAuthenticated && request.cookies.get('has_session')?.value !== '1') {
     res.cookies.delete('access_token');
   }
   return res;
@@ -80,6 +86,9 @@ export function middleware(request: NextRequest) {
   // Get the token from cookies or headers
   const token = request.cookies.get('access_token')?.value;
   const isAuthenticated = token ? isTokenValid(token) : false;
+  // Access token expired but the refresh token is still alive: let the page
+  // load so the client can refresh silently instead of forcing a re-login.
+  const hasRenewableSession = !isAuthenticated && request.cookies.get('has_session')?.value === '1';
   const hasAdminAccess = token ? isUserAdmin(token) : false;
   const isVerified = token ? isUserVerified(token) : false;
   const tokenEmail = token ? getUserEmail(token) : null;
@@ -100,26 +109,26 @@ export function middleware(request: NextRequest) {
 
   // Redirect to login if accessing admin route without admin role
   if (isAdminRoute) {
-    if (!isAuthenticated) {
+    if (!isAuthenticated && !hasRenewableSession) {
       const url = new URL('/login', request.url);
       // Only pass the pathname as redirect target (no query params that include
       // "redirect" — that pattern causes infinite nested redirect loops).
       url.searchParams.set('redirect', pathname);
       url.searchParams.set('error', 'admin_access_required');
-      return withExpiredCookieCleanup(NextResponse.redirect(url), token, isAuthenticated);
+      return withExpiredCookieCleanup(request, NextResponse.redirect(url), token, isAuthenticated);
     }
-    if (!hasAdminAccess) {
+    if (isAuthenticated && !hasAdminAccess) {
       return NextResponse.redirect(new URL('/dashboard?error=unauthorized', request.url));
     }
   }
 
   // Redirect to login if accessing protected route without authentication
-  if (isProtectedRoute && !isAuthenticated) {
+  if (isProtectedRoute && !isAuthenticated && !hasRenewableSession) {
     const url = new URL('/login', request.url);
     // Only preserve pathname — strip any query string that could carry nested
     // "redirect" params and cause infinite loops.
     url.searchParams.set('redirect', pathname);
-    return withExpiredCookieCleanup(NextResponse.redirect(url), token, isAuthenticated);
+    return withExpiredCookieCleanup(request, NextResponse.redirect(url), token, isAuthenticated);
   }
 
   // Redirect to dashboard if accessing auth routes while authenticated
@@ -134,7 +143,8 @@ export function middleware(request: NextRequest) {
 
     // If user was being redirected, honour that destination
     const redirect = request.nextUrl.searchParams.get('redirect');
-    if (redirect && redirect.startsWith('/')) {
+    // Same-site paths only: "//host" and "/\\host" are protocol-relative.
+    if (redirect && redirect.startsWith('/') && !redirect.startsWith('//') && !redirect.startsWith('/\\')) {
       // Sanitize: parse the redirect and strip any nested "redirect" params
       // to break potential loops
       const target = new URL(redirect, request.url);
@@ -146,7 +156,7 @@ export function middleware(request: NextRequest) {
 
   // Normal response — also clear expired cookies
   const response = NextResponse.next();
-  return withExpiredCookieCleanup(response, token, isAuthenticated);
+  return withExpiredCookieCleanup(request, response, token, isAuthenticated);
 }
 
 export const config = {

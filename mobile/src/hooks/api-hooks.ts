@@ -18,6 +18,17 @@ import type {
   AppNotification,
   NotificationPreference,
 } from '@/types';
+import { useAuth } from '@/context/auth-context';
+
+/**
+ * Only run account-scoped queries for signed-in users (and host queries for
+ * hosts). Avoids a burst of 401/403s - each of which triggers a token refresh
+ * attempt - on screens reachable while signed out.
+ */
+function useAccountQueryEnabled(requireHost = false): boolean {
+  const { isAuthenticated, user } = useAuth();
+  return isAuthenticated && (!requireHost || user?.role === 'host');
+}
 
 // Properties
 export interface PropertyFilters {
@@ -93,9 +104,11 @@ export function useUnavailableDates(propertyId: string, start?: string, end?: st
 
 // Bookings
 export function useBookings(status?: string) {
+  const enabled = useAccountQueryEnabled();
   return useQuery<{ results: Booking[] }>({
     queryKey: ['bookings', status],
     queryFn: () => apiClient.getBookings(status),
+    enabled,
   });
 }
 
@@ -257,10 +270,12 @@ export function useDeleteMessage() {
 }
 
 export function useUnreadCount() {
+  const enabled = useAccountQueryEnabled();
   return useQuery({
     queryKey: ['unread-count'],
     queryFn: () => apiClient.getTotalUnreadCount(),
-    refetchInterval: 15000,
+    enabled,
+    refetchInterval: 30000, // paused while the app is backgrounded
   });
 }
 
@@ -357,9 +372,11 @@ export function useUpdateHostMessageSettings() {
 
 // Wishlist
 export function useWishlist() {
+  const enabled = useAccountQueryEnabled();
   return useQuery<{ results: Property[] }>({
     queryKey: ['wishlist'],
     queryFn: () => apiClient.getWishlist(),
+    enabled,
   });
 }
 
@@ -385,9 +402,11 @@ export function useRemoveFromWishlist() {
 
 // Host - Properties
 export function useHostProperties() {
+  const enabled = useAccountQueryEnabled(true);
   return useQuery<{ results: Property[] }>({
     queryKey: ['host', 'properties'],
     queryFn: () => apiClient.getHostProperties(),
+    enabled,
   });
 }
 
@@ -424,9 +443,11 @@ export function useDeleteProperty() {
 
 // Host - Bookings
 export function useHostBookings() {
+  const enabled = useAccountQueryEnabled(true);
   return useQuery<{ results: Booking[] }>({
     queryKey: ['host', 'bookings'],
     queryFn: () => apiClient.getHostBookings(),
+    enabled,
     staleTime: 0,
     refetchOnMount: true,
   });
@@ -434,38 +455,48 @@ export function useHostBookings() {
 
 // Host - Earnings
 export function useHostEarnings(period: string = 'month') {
+  const enabled = useAccountQueryEnabled(true);
   return useQuery<{ earnings: any[] }>({
     queryKey: ['host', 'earnings', period],
     queryFn: () => apiClient.getHostEarnings(period),
+    enabled,
   });
 }
 
 // Host - Analytics & Dashboard
 export function useHostAnalytics() {
+  const enabled = useAccountQueryEnabled(true);
   return useQuery({
     queryKey: ['host', 'analytics'],
     queryFn: () => apiClient.getHostAnalytics(),
+    enabled,
   });
 }
 
 export function usePropertyPerformance() {
+  const enabled = useAccountQueryEnabled(true);
   return useQuery({
     queryKey: ['host', 'property-performance'],
     queryFn: () => apiClient.getPropertyPerformance(),
+    enabled,
   });
 }
 
 export function useUpcomingCheckins(days: number = 7) {
+  const enabled = useAccountQueryEnabled(true);
   return useQuery({
     queryKey: ['host', 'checkins', days],
     queryFn: () => apiClient.getUpcomingCheckins(days),
+    enabled,
   });
 }
 
 export function usePendingActions() {
+  const enabled = useAccountQueryEnabled(true);
   return useQuery({
     queryKey: ['host', 'pending-actions'],
     queryFn: () => apiClient.getPendingActions(),
+    enabled,
   });
 }
 

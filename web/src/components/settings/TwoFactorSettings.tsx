@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { API_BASE_URL } from '@/lib/auth-tokens';
 import { toast } from 'react-hot-toast';
 import axios from 'axios';
 import TwoFactorSetupModal from '@/components/auth/TwoFactorSetupModal';
@@ -21,7 +22,7 @@ export default function TwoFactorSettings() {
     try {
       const token = localStorage.getItem('access_token');
       const response = await axios.get(
-        `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/v1/2fa/status/`,
+        `${API_BASE_URL}/2fa/status/`,
         {
           headers: {
             Authorization: `Bearer ${token}`,
@@ -42,7 +43,7 @@ export default function TwoFactorSettings() {
     try {
       const token = localStorage.getItem('access_token');
       await axios.post(
-        `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/v1/2fa/disable/`,
+        `${API_BASE_URL}/2fa/disable/`,
         { password },
         {
           headers: {
@@ -67,7 +68,7 @@ export default function TwoFactorSettings() {
     try {
       const token = localStorage.getItem('access_token');
       const response = await axios.post(
-        `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/v1/2fa/backup-codes/regenerate/`,
+        `${API_BASE_URL}/2fa/backup-codes/regenerate/`,
         { password },
         {
           headers: {

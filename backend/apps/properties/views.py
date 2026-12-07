@@ -233,7 +233,11 @@ class PropertyViewSet(viewsets.ModelViewSet):
             return Property.objects.none()
 
         # List and other actions: everyone sees active properties
-        return Property.objects.filter(status='active')
+        qs = Property.objects.filter(status='active')
+        if action == 'list':
+            from apps.properties.utils import optimize_property_list_queryset
+            qs = optimize_property_list_queryset(qs)
+        return qs
 
     def filter_queryset(self, queryset):
         """
@@ -850,11 +854,17 @@ class PropertyViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_403_FORBIDDEN
             )
         
-        properties = Property.objects.filter(host=request.user).order_by('-created_at')
-        serializer = HostPropertyListSerializer(properties, many=True, context={'request': request})
+        from apps.properties.utils import (
+            annotate_properties_with_host_stats,
+            optimize_property_list_queryset,
+        )
+        properties = annotate_properties_with_host_stats(
+            optimize_property_list_queryset(Property.objects.filter(host=request.user))
+        ).order_by('-created_at')
+        data = HostPropertyListSerializer(properties, many=True, context={'request': request}).data
         return Response({
-            'results': serializer.data,
-            'count': properties.count()
+            'results': data,
+            'count': len(data),
         })
     
     @action(detail=True, methods=['get'], permission_classes=[IsAuthenticated])

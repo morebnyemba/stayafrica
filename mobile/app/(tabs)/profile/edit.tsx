@@ -1,27 +1,16 @@
 import { View, Text, TouchableOpacity, ScrollView, TextInput, Platform, ActivityIndicator, KeyboardAvoidingView } from 'react-native';
 import { useState, useEffect } from 'react';
+import { PhoneField } from '@/components/forms/PhoneField';
+import { CountryField } from '@/components/forms/CountryField';
+import { getApiErrorMessage, getApiFieldErrors } from '@/services/api-client';
+import { checkPhone, splitE164, type PhoneValue } from '@/utils/phone';
+import { findCountryByName, guessCountryCode } from '@/utils/country-data';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/context/auth-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { AppDialog, AppDialogAction } from '@/components/common/AppDialog';
-
-// List of countries for the picker
-const COUNTRIES = [
-  'Afghanistan', 'Albania', 'Algeria', 'Angola', 'Argentina', 'Australia', 'Austria',
-  'Bangladesh', 'Belgium', 'Benin', 'Botswana', 'Brazil', 'Burkina Faso', 'Burundi',
-  'Cameroon', 'Canada', 'Central African Republic', 'Chad', 'Chile', 'China', 'Colombia',
-  'Congo', 'Croatia', 'Czech Republic', 'Denmark', 'Egypt', 'Ethiopia', 'Finland', 'France',
-  'Gabon', 'Gambia', 'Germany', 'Ghana', 'Greece', 'Guinea', 'Hungary', 'India', 'Indonesia',
-  'Ireland', 'Israel', 'Italy', 'Ivory Coast', 'Japan', 'Kenya', 'Lesotho', 'Liberia',
-  'Madagascar', 'Malawi', 'Malaysia', 'Mali', 'Mauritius', 'Mexico', 'Morocco', 'Mozambique',
-  'Namibia', 'Netherlands', 'New Zealand', 'Niger', 'Nigeria', 'Norway', 'Pakistan', 'Peru',
-  'Philippines', 'Poland', 'Portugal', 'Romania', 'Russia', 'Rwanda', 'Saudi Arabia', 'Senegal',
-  'Sierra Leone', 'Singapore', 'South Africa', 'South Korea', 'Spain', 'Sudan', 'Swaziland',
-  'Sweden', 'Switzerland', 'Tanzania', 'Thailand', 'Togo', 'Tunisia', 'Turkey', 'Uganda',
-  'Ukraine', 'United Arab Emirates', 'United Kingdom', 'United States', 'Vietnam', 'Zambia', 'Zimbabwe'
-];
 
 interface InputFieldProps {
   icon: keyof typeof Ionicons.glyphMap;
@@ -66,7 +55,8 @@ export default function EditProfileScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [isLoading, setIsLoading] = useState(false);
-  const [showCountryPicker, setShowCountryPicker] = useState(false);
+  const [phone, setPhone] = useState<PhoneValue>({ country: guessCountryCode(), national: '' });
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [dialog, setDialog] = useState<{ visible: boolean; title: string; message: string; primaryAction: AppDialogAction }>({
     visible: false,
     title: '',
@@ -78,7 +68,6 @@ export default function EditProfileScreen() {
     first_name: '',
     last_name: '',
     email: '',
-    phone_number: '',
     country_of_residence: '',
   });
 
@@ -93,45 +82,39 @@ export default function EditProfileScreen() {
         first_name: user.first_name || '',
         last_name: user.last_name || '',
         email: user.email || '',
-        phone_number: user.phone_number || '',
         country_of_residence: user.country_of_residence || '',
       });
+      setPhone(splitE164(user.phone_number, findCountryByName(user.country_of_residence)?.code ?? guessCountryCode()));
     }
   }, [user]);
 
   const handleUpdateProfile = async () => {
+    const errs: Record<string, string> = {};
+    let phoneNumber = '';
+    if (phone.national.trim()) {
+      const check = checkPhone(phone);
+      if (check.valid) phoneNumber = check.e164;
+      else errs.phone_number = check.error;
+    }
+    if (!formData.first_name.trim()) errs.first_name = 'First name is required';
+    if (!formData.last_name.trim()) errs.last_name = 'Last name is required';
+    setFieldErrors(errs);
+    if (Object.keys(errs).length) return;
+
     setIsLoading(true);
-    
     try {
-      const payload = {
+      await updateProfile({
         first_name: formData.first_name.trim(),
         last_name: formData.last_name.trim(),
-        phone_number: formData.phone_number.trim(),
-        country_of_residence: formData.country_of_residence.trim(),
-      };
-      if (payload.phone_number) {
-        const phoneRegex = /^\+?\d{9,15}$/;
-        if (!phoneRegex.test(payload.phone_number)) {
-          openDialog('Invalid phone number', 'Use 9-15 digits, optionally starting with +.');
-          return;
-        }
-      }
-      const cleanedPayload = Object.fromEntries(
-        Object.entries(payload).filter(([, value]) => value !== '')
-      );
-      if (Object.keys(cleanedPayload).length === 0) {
-        openDialog('No changes', 'Update at least one field before saving.');
-        return;
-      }
-      await updateProfile(cleanedPayload);
-      openDialog('Success', 'Profile updated successfully!', { label: 'OK', onPress: () => router.back() });
+        phone_number: phoneNumber,
+        phone_country: phone.country,
+        country_of_residence: formData.country_of_residence,
+      });
+      openDialog('Saved', 'Your profile has been updated.', { label: 'OK', onPress: () => router.back() });
     } catch (error: any) {
-      const serverMessage =
-        error?.response?.data?.detail ||
-        error?.response?.data?.error ||
-        error?.message ||
-        'Failed to update profile';
-      openDialog('Error', serverMessage);
+      const apiFieldErrors = getApiFieldErrors(error);
+      if (Object.keys(apiFieldErrors).length) setFieldErrors(apiFieldErrors);
+      openDialog('Couldn’t save', getApiErrorMessage(error, 'Failed to update profile'));
     } finally {
       setIsLoading(false);
     }
@@ -227,57 +210,22 @@ export default function EditProfileScreen() {
             editable={false}
           />
 
-          <InputField
-            icon="call-outline"
+          <PhoneField
             label="Phone Number"
-            value={formData.phone_number}
-            onChangeText={(text: string) => setFormData({ ...formData, phone_number: text })}
-            placeholder="Enter your phone number"
-            keyboardType="phone-pad"
+            value={phone}
+            onChange={(v) => {
+              setPhone(v);
+              setFieldErrors((prev) => ({ ...prev, phone_number: '' }));
+            }}
+            error={fieldErrors.phone_number}
           />
 
-          {/* Country Picker */}
-          <View className="mb-4">
-            <Text className="text-sm font-medium text-forest mb-2">Country of Residence</Text>
-            <TouchableOpacity 
-              onPress={() => setShowCountryPicker(!showCountryPicker)}
-              className="flex-row items-center bg-white rounded-2xl border border-sand-300 p-4"
-            >
-              <Ionicons name="location-outline" size={20} color="#3A5C50" />
-              <Text className={`flex-1 ml-4 ${formData.country_of_residence ? 'text-forest' : 'text-gray-400'}`}>
-                {formData.country_of_residence || 'Select your country'}
-              </Text>
-              <Ionicons name={showCountryPicker ? "chevron-up" : "chevron-down"} size={20} color="#3A5C50" />
-            </TouchableOpacity>
-
-            {showCountryPicker && (
-              <View 
-                className="bg-white rounded-2xl border border-sand-300 mt-2 overflow-hidden"
-                style={{ maxHeight: 240 }}
-              >
-                <ScrollView nestedScrollEnabled>
-                  {COUNTRIES.map((country) => (
-                    <TouchableOpacity
-                      key={country}
-                      onPress={() => {
-                        setFormData({ ...formData, country_of_residence: country });
-                        setShowCountryPicker(false);
-                      }}
-                      className={`p-4 border-b border-sand-100 ${
-                        formData.country_of_residence === country ? 'bg-sand-100' : ''
-                      }`}
-                    >
-                      <Text className={`${
-                        formData.country_of_residence === country ? 'text-forest font-semibold' : 'text-moss'
-                      }`}>
-                        {country}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-              </View>
-            )}
-          </View>
+          <CountryField
+            label="Country of Residence"
+            value={formData.country_of_residence}
+            onChange={(name) => setFormData({ ...formData, country_of_residence: name })}
+            error={fieldErrors.country_of_residence}
+          />
         </View>
 
         {/* Save Button */}

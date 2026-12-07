@@ -1,5 +1,6 @@
 'use client';
 
+import { clearTokens, getAccessToken as getStoredAccessToken, setTokens } from '@/lib/auth-tokens';
 import { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -19,60 +20,9 @@ export default function VerifyEmailPage() {
   const [noticeMessage, setNoticeMessage] = useState('');
   const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
-  const getCookieValue = (name: string) => {
-    if (typeof document === 'undefined') {
-      return null;
-    }
-
-    const cookie = document.cookie
-      .split('; ')
-      .find((entry) => entry.startsWith(`${name}=`));
-
-    return cookie ? decodeURIComponent(cookie.split('=').slice(1).join('=')) : null;
-  };
-
-  const clearClientSession = async () => {
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('refresh_token');
-
-    try {
-      await fetch('/api/auth/clear-cookie', { method: 'POST' });
-    } catch {
-      document.cookie = 'access_token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
-      document.cookie = 'access_token=; path=/; max-age=0';
-    }
-  };
-
-  const getAccessToken = () => {
-    const localToken = localStorage.getItem('access_token');
-    if (localToken) {
-      return localToken;
-    }
-
-    const cookieToken = getCookieValue('access_token');
-    if (cookieToken) {
-      localStorage.setItem('access_token', cookieToken);
-      return cookieToken;
-    }
-
-    return null;
-  };
-
-  const persistSession = async (access: string, refresh: string) => {
-    localStorage.setItem('access_token', access);
-    localStorage.setItem('refresh_token', refresh);
-
-    try {
-      await fetch('/api/auth/set-cookie', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: access, maxAge: 60 * 60 * 24 }),
-      });
-    } catch {
-      const isSecure = window.location.protocol === 'https:';
-      document.cookie = `access_token=${access}; path=/; max-age=86400; SameSite=Lax${isSecure ? '; Secure' : ''}`;
-    }
-  };
+  const clearClientSession = clearTokens;
+  const getAccessToken = getStoredAccessToken;
+  const persistSession = (access: string, refresh: string) => setTokens(access, refresh);
 
   const refreshVerifiedSession = async (accessToken: string) => {
     const response = await fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL}/api/v1/users/refresh_session/`, {

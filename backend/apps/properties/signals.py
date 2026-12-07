@@ -8,4 +8,8 @@ CACHE_KEY_PREFIX = 'property_list'
 
 @receiver([post_save, post_delete], sender=Property)
 def clear_property_list_cache(**kwargs):
-    cache.delete_pattern(f"{CACHE_KEY_PREFIX}*")
+    # delete_pattern only exists on django-redis; other backends (local dev,
+    # tests) must not make every property save crash.
+    delete_pattern = getattr(cache, 'delete_pattern', None)
+    if delete_pattern is not None:
+        delete_pattern(f"{CACHE_KEY_PREFIX}*")

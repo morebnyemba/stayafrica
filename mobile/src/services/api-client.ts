@@ -73,11 +73,84 @@ const secureStorage = {
 interface TokenResponse {
   access: string;
   refresh: string;
+  user?: User;
+  two_factor_required?: boolean;
+}
+
+/** Thrown when the refresh token is rejected: the user must sign in again. */
+export class SessionExpiredError extends Error {
+  constructor() {
+    super('Your session has expired. Please sign in again.');
+    this.name = 'SessionExpiredError';
+  }
+}
+
+/**
+ * Turn any API error into a single user-facing sentence. Handles DRF field
+ * errors, {detail}/{error}, and the backend's wrapped
+ * {success:false, error:{detail}} shape.
+ */
+export function getApiErrorMessage(error: any, fallback = 'Something went wrong. Please try again.'): string {
+  if (!error) return fallback;
+  if (error instanceof SessionExpiredError) return error.message;
+  if (error.code === 'ERR_NETWORK' || error.message === 'Network Error') {
+    return 'Can’t reach StayAfrica. Check your internet connection and try again.';
+  }
+  if (error.code === 'ECONNABORTED') return 'The request timed out. Please try again.';
+  const status = error.response?.status;
+  if (status === 429) return 'Too many attempts. Please wait a minute and try again.';
+  if (status >= 500) return 'Our servers are having trouble right now. Please try again shortly.';
+
+  const first = (value: any): string | undefined => {
+    if (value == null) return undefined;
+    if (typeof value === 'string') return value;
+    if (Array.isArray(value)) {
+      for (const v of value) {
+        const m = first(v);
+        if (m) return m;
+      }
+      return undefined;
+    }
+    if (typeof value === 'object') {
+      if ('success' in value && 'error' in value) return first(value.error);
+      for (const key of ['detail', 'error', 'message', 'non_field_errors']) {
+        const m = first(value[key]);
+        if (m) return m;
+      }
+      for (const [key, v] of Object.entries(value)) {
+        if (key === 'status_code' || key === 'code') continue;
+        const m = first(v);
+        if (m) return m;
+      }
+    }
+    return undefined;
+  };
+  return first(error.response?.data) || (typeof error.message === 'string' && !error.response ? error.message : '') || fallback;
+}
+
+/** Field-level errors ({ phone_number: "..." }) from a DRF validation response. */
+export function getApiFieldErrors(error: any): Record<string, string> {
+  const out: Record<string, string> = {};
+  let data = error?.response?.data;
+  if (data && typeof data === 'object' && 'success' in data && data.error) data = data.error.detail ?? data.error;
+  if (!data || typeof data !== 'object') return out;
+  for (const [key, value] of Object.entries(data)) {
+    if (['detail', 'error', 'message', 'non_field_errors', 'status_code'].includes(key)) continue;
+    const msg = Array.isArray(value) ? value[0] : value;
+    if (typeof msg === 'string') out[key] = msg;
+  }
+  return out;
 }
 
 class APIClient {
   public client: AxiosInstance;
   private refreshPromise: Promise<string> | null = null;
+  private sessionExpiredHandler: (() => void) | null = null;
+
+  /** Called when the session can no longer be renewed (auth context logs out). */
+  setSessionExpiredHandler(handler: (() => void) | null) {
+    this.sessionExpiredHandler = handler;
+  }
 
   constructor() {
     this.client = axios.create({
@@ -122,13 +195,16 @@ class APIClient {
           try {
             const newToken = await this.refreshAccessToken();
             if (newToken) {
-              this.client.defaults.headers.common.Authorization = `Bearer ${newToken}`;
               originalRequest.headers.Authorization = `Bearer ${newToken}`;
               return this.client(originalRequest);
             }
           } catch (refreshError) {
-            // Refresh failed - clear tokens and redirect to login
-            await this.clearTokens();
+            // Only end the session when the server rejected the refresh
+            // token; a dropped connection must not log the user out.
+            if (refreshError instanceof SessionExpiredError) {
+              await this.clearTokens();
+              this.sessionExpiredHandler?.();
+            }
             return Promise.reject(error); // Return original error, not refresh error
           }
         }
@@ -199,18 +275,23 @@ class APIClient {
     this.refreshPromise = (async () => {
       const refreshToken = await this.getRefreshToken();
       if (!refreshToken) {
-        throw new Error('No refresh token available');
+        throw new SessionExpiredError();
       }
 
-      const response = await this.client.post('/auth/refresh/', {
-        refresh: refreshToken,
-      });
-
-      const { access } = response.data || {};
-      if (access) {
-        await secureStorage.setItemAsync('accessToken', String(access));
+      let response;
+      try {
+        response = await this.client.post('/auth/refresh/', { refresh: refreshToken });
+      } catch (err: any) {
+        const status = err?.response?.status;
+        if (status === 400 || status === 401) throw new SessionExpiredError();
+        throw err;
       }
-      return access;
+
+      const { access, refresh } = response.data || {};
+      if (!access) throw new SessionExpiredError();
+      // The backend rotates refresh tokens: always keep the newest one.
+      await this.saveTokens(String(access), refresh ? String(refresh) : refreshToken);
+      return String(access);
     })();
 
     try {
@@ -239,13 +320,16 @@ class APIClient {
   }
 
   async clearTokens(): Promise<void> {
-    await secureStorage.deleteItemAsync('accessToken');
-    await secureStorage.deleteItemAsync('refreshToken');
+    await Promise.all([
+      secureStorage.deleteItemAsync('accessToken'),
+      secureStorage.deleteItemAsync('refreshToken'),
+    ]);
   }
 
+  /** True when we hold a session that can be used or renewed. */
   async hasValidToken(): Promise<boolean> {
-    const token = await this.getAccessToken();
-    return !!token;
+    const [access, refresh] = await Promise.all([this.getAccessToken(), this.getRefreshToken()]);
+    return !!(access || refresh);
   }
 
   // Properties

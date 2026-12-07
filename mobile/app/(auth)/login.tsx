@@ -17,6 +17,7 @@ import { Input } from "@/components/common/Input";
 import { Button } from "@/components/common/Button";
 import { Divider } from "@/components/common/Divider";
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getApiErrorMessage } from "@/services/api-client";
 
 export default function LoginScreen() {
   const [email, setEmail] = useState("");
@@ -78,12 +79,9 @@ export default function LoginScreen() {
     }
 
     // Validate password
+    // Only require a password at sign-in; strength rules apply at sign-up.
     if (!password) {
       setPasswordError("Password is required");
-      return;
-    }
-    if (password.length < 6) {
-      setPasswordError("Password must be at least 6 characters");
       return;
     }
 
@@ -97,8 +95,7 @@ export default function LoginScreen() {
         setShow2FA(true);
         setError(null);
       } else {
-        console.error("Login failed:", err);
-        setError(err?.response?.data?.detail || "Invalid email or password. Please try again.");
+        setError(getApiErrorMessage(err, "Incorrect email or password."));
         setLoginSuccess(false);
       }
       setLoading(false);
@@ -116,8 +113,7 @@ export default function LoginScreen() {
       }
       setLoginSuccess(true);
     } catch (err: any) {
-      console.error("2FA verification failed:", err);
-      setError(err?.response?.data?.detail || "Invalid verification code. Please try again.");
+      setError(getApiErrorMessage(err, "That code didn’t work. Please try again."));
       setLoading(false);
     }
   };
@@ -147,7 +143,7 @@ export default function LoginScreen() {
       if (err?.message?.includes('cancelled') || err?.message?.includes('dismiss')) {
         // User cancelled — don't show error
       } else {
-        setError(err?.message || `${provider} sign-in failed. Please try again.`);
+        setError(getApiErrorMessage(err, `${provider} sign-in failed. Please try again.`));
       }
     } finally {
       setLoading(false);

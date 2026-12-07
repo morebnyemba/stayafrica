@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { API_BASE_URL } from '@/lib/auth-tokens';
 import { toast } from 'react-hot-toast';
 import axios from 'axios';
 
@@ -23,7 +24,7 @@ export default function TwoFactorSetupModal({ isOpen, onClose, onSuccess }: TwoF
     try {
       const token = localStorage.getItem('access_token');
       const response = await axios.post(
-        `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/v1/2fa/setup/`,
+        `${API_BASE_URL}/2fa/setup/`,
         {},
         {
           headers: {
@@ -50,7 +51,7 @@ export default function TwoFactorSetupModal({ isOpen, onClose, onSuccess }: TwoF
     try {
       const token = localStorage.getItem('access_token');
       const response = await axios.post(
-        `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/v1/2fa/enable/`,
+        `${API_BASE_URL}/2fa/enable/`,
         { token: verificationCode },
         {
           headers: {

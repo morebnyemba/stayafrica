@@ -1,487 +1,276 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
-import { useAuth } from '@/store/auth-store';
-import { useSearchParams } from 'next/navigation';
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Mail, Lock, User, Phone, MapPin, CheckCircle2, ArrowLeft, Luggage, Home } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
+import { Mail, Lock, User, Luggage, Home, Check } from 'lucide-react';
 import { toast } from 'react-hot-toast';
+import { useAuth, AuthError } from '@/store/auth-store';
 import { Input, Button } from '@/components/ui';
-import { validateEmail, validatePassword, validatePhoneNumber } from '@/lib/validation';
-import { getCountriesByContext, getUserCountryByLocation } from '@/lib/countries';
+import { CountrySelect } from '@/components/forms/CountrySelect';
+import { PhoneInput } from '@/components/forms/PhoneInput';
+import { validateEmail } from '@/lib/validation';
+import { checkPhone, type PhoneValue } from '@/lib/phone';
+import { findCountryByCode, guessCountryCode } from '@/lib/country-data';
 import SocialAuthButtons from '@/components/auth/SocialAuthButtons';
 import { AuthDivider } from '@/components/auth/AuthDivider';
 import { AuthFooter } from '@/components/auth/AuthFooter';
 
-type Step = 1 | 2 | 3;
+type Role = 'guest' | 'host';
+type FieldErrors = Partial<Record<'first_name' | 'last_name' | 'email' | 'phone_number' | 'country_of_residence' | 'password' | 'form', string>>;
 
-function getRedirectUrl(searchParams: URLSearchParams): string {
+function safeRedirect(searchParams: URLSearchParams): string {
   const redirect = searchParams.get('redirect');
-  if (redirect && redirect.startsWith('/')) {
+  if (redirect && redirect.startsWith('/') && !redirect.startsWith('//') && !redirect.startsWith('/\\')) {
     return redirect;
   }
   return '/dashboard';
 }
 
 /**
- * Parse backend error response into user-friendly toast messages.
- * Backend returns errors like: { email: ["message"], password: ["message"], non_field_errors: ["message"] }
+ * Mirrors the backend's Django password validators (length + not all digits).
+ * "Too common" / "too similar to your name" are checked server-side and shown
+ * under the password field.
  */
-function parseBackendErrors(errorData: Record<string, unknown>): string[] {
-  const messages: string[] = [];
-
-  if (typeof errorData === 'string') {
-    return [errorData];
-  }
-
-  for (const [field, value] of Object.entries(errorData)) {
-    if (field === 'detail' && typeof value === 'string') {
-      messages.push(value);
-    } else if (Array.isArray(value)) {
-      const fieldLabel = field === 'non_field_errors'
-        ? ''
-        : `${field.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}: `;
-      for (const msg of value) {
-        messages.push(`${fieldLabel}${msg}`);
-      }
-    } else if (typeof value === 'string') {
-      const fieldLabel = field === 'non_field_errors'
-        ? ''
-        : `${field.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}: `;
-      messages.push(`${fieldLabel}${value}`);
-    }
-  }
-
-  return messages.length > 0 ? messages : ['Registration failed. Please try again.'];
-}
+const PASSWORD_RULES = [
+  { id: 'length', label: 'At least 8 characters', test: (p: string) => p.length >= 8 },
+  { id: 'numeric', label: 'Not only numbers', test: (p: string) => p.length > 0 && !/^\d+$/.test(p) },
+];
 
 export function RegisterContent() {
   const { register } = useAuth();
-  const formRef = useRef<HTMLFormElement>(null);
   const searchParams = useSearchParams();
-  const redirectUrl = getRedirectUrl(searchParams);
-  const [isLoading, setIsLoading] = useState(false);
-  const [currentStep, setCurrentStep] = useState<Step>(1);
-  const [availableCountries, setAvailableCountries] = useState<string[]>([]);
-  const [formData, setFormData] = useState({
-    // Step 1: Personal Information
+  const redirectUrl = safeRedirect(searchParams);
+
+  const initialCountry = useMemo(() => guessCountryCode(), []);
+  const [role, setRole] = useState<Role>(searchParams.get('role') === 'host' ? 'host' : 'guest');
+  const [form, setForm] = useState({
     first_name: '',
     last_name: '',
-    phone_number: '',
-    // Step 2: Account Credentials
     email: '',
     password: '',
-    confirmPassword: '',
-    // Step 3: Additional Details
-    country_of_residence: '',
-    role: 'guest' as 'guest' | 'host',
+    country_of_residence: findCountryByCode(initialCountry)?.name ?? '',
   });
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [phone, setPhone] = useState<PhoneValue>({ country: initialCountry, national: '' });
+  // Until the user picks a residence explicitly, keep it in step with the phone country.
+  const [countryTouched, setCountryTouched] = useState(false);
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const [isLoading, setIsLoading] = useState(false);
 
-  // Update available countries based on role
-  useEffect(() => {
-    const countries = getCountriesByContext(formData.role);
-    setAvailableCountries(countries);
-  }, [formData.role]);
-
-  // Get user's current location if they select "host"
-  useEffect(() => {
-    if (formData.role === 'host') {
-      getUserCountryByLocation().then((country) => {
-        if (country && availableCountries.includes(country)) {
-          setFormData((prev) => ({ ...prev, country_of_residence: country }));
-        }
-      });
-    }
-  }, [formData.role, availableCountries]);
-
-  const validateStep1 = () => {
-    const newErrors: Record<string, string> = {};
-
-    if (!formData.first_name.trim()) {
-      newErrors.first_name = 'First name is required';
-    } else if (formData.first_name.trim().length < 2) {
-      newErrors.first_name = 'First name must be at least 2 characters';
-    } else if (formData.first_name.trim().length > 50) {
-      newErrors.first_name = 'First name must be 50 characters or less';
-    }
-
-    if (!formData.last_name.trim()) {
-      newErrors.last_name = 'Last name is required';
-    } else if (formData.last_name.trim().length < 2) {
-      newErrors.last_name = 'Last name must be at least 2 characters';
-    } else if (formData.last_name.trim().length > 50) {
-      newErrors.last_name = 'Last name must be 50 characters or less';
-    }
-
-    if (!formData.phone_number.trim()) {
-      newErrors.phone_number = 'Phone number is required';
-    } else {
-      const phoneResult = validatePhoneNumber(formData.phone_number);
-      if (!phoneResult.isValid) {
-        newErrors.phone_number = phoneResult.error || 'Please enter a valid phone number';
-      }
-    }
-
-    setErrors(newErrors);
-    if (Object.keys(newErrors).length > 0) {
-      toast.error(Object.values(newErrors)[0]);
-    }
-    return Object.keys(newErrors).length === 0;
+  const update = (field: keyof typeof form, value: string) => {
+    setForm((prev) => ({ ...prev, [field]: value }));
+    if (errors[field]) setErrors((prev) => ({ ...prev, [field]: undefined }));
   };
 
-  const validateStep2 = () => {
-    const newErrors: Record<string, string> = {};
-
-    if (!formData.email.trim()) {
-      newErrors.email = 'Email address is required';
-    } else {
-      const emailResult = validateEmail(formData.email);
-      if (!emailResult.isValid) {
-        newErrors.email = emailResult.error || 'Please enter a valid email address';
-      }
-    }
-
-    if (!formData.password) {
-      newErrors.password = 'Password is required';
-    } else {
-      const passwordResult = validatePassword(formData.password);
-      if (!passwordResult.isValid) {
-        newErrors.password = passwordResult.error || 'Password must be at least 8 characters';
-      }
-    }
-
-    if (!formData.confirmPassword) {
-      newErrors.confirmPassword = 'Please confirm your password';
-    } else if (formData.password !== formData.confirmPassword) {
-      newErrors.confirmPassword = 'Passwords do not match';
-    }
-
-    setErrors(newErrors);
-    if (Object.keys(newErrors).length > 0) {
-      toast.error(Object.values(newErrors)[0]);
-    }
-    return Object.keys(newErrors).length === 0;
-  };
-
-  const validateStep3 = () => {
-    const newErrors: Record<string, string> = {};
-
-    if (!formData.country_of_residence) {
-      newErrors.country_of_residence = 'Please select your country';
-    }
-
-    setErrors(newErrors);
-    if (Object.keys(newErrors).length > 0) {
-      toast.error(Object.values(newErrors)[0]);
-    }
-    return Object.keys(newErrors).length === 0;
-  };
-
-  const handleBack = () => {
-    if (currentStep > 1) {
-      setCurrentStep((currentStep - 1) as Step);
+  const handlePhoneChange = (next: PhoneValue) => {
+    setPhone(next);
+    if (errors.phone_number) setErrors((prev) => ({ ...prev, phone_number: undefined }));
+    if (!countryTouched && next.country !== phone.country) {
+      const c = findCountryByCode(next.country);
+      if (c) setForm((prev) => ({ ...prev, country_of_residence: c.name }));
     }
   };
 
-  const handleNext = () => {
-    let isValid = false;
-    switch (currentStep) {
-      case 1:
-        isValid = validateStep1();
-        break;
-      case 2:
-        isValid = validateStep2();
-        break;
-      case 3:
-        isValid = validateStep3();
-        break;
-    }
-    if (isValid && currentStep < 3) {
-      setCurrentStep((currentStep + 1) as Step);
+  const validate = (): { ok: boolean; e164?: string } => {
+    const next: FieldErrors = {};
+    if (form.first_name.trim().length < 2) next.first_name = 'Enter your first name';
+    if (form.last_name.trim().length < 2) next.last_name = 'Enter your last name';
+    if (!validateEmail(form.email.trim()).isValid) next.email = 'Enter a valid email address';
+    const phoneCheck = checkPhone(phone);
+    if (!phoneCheck.valid) next.phone_number = phoneCheck.error;
+    if (!form.country_of_residence) next.country_of_residence = 'Select your country';
+    const failed = PASSWORD_RULES.find((r) => !r.test(form.password));
+    if (failed) next.password = form.password ? `Password must have: ${failed.label.toLowerCase()}` : 'Create a password';
+
+    setErrors(next);
+    if (Object.keys(next).length) {
+      // Move focus to the first problem for keyboard / screen-reader users.
       requestAnimationFrame(() => {
-        formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        document.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
       });
     }
+    return { ok: Object.keys(next).length === 0, e164: phoneCheck.valid ? phoneCheck.e164 : undefined };
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validateStep3()) {
-      return;
-    }
+    if (isLoading) return;
+    const { ok, e164 } = validate();
+    if (!ok || !e164) return;
+
     setIsLoading(true);
     try {
       await register({
-        email: formData.email,
-        password: formData.password,
-        first_name: formData.first_name,
-        last_name: formData.last_name,
-        phone_number: formData.phone_number,
-        country_of_residence: formData.country_of_residence,
-        role: formData.role,
+        first_name: form.first_name.trim(),
+        last_name: form.last_name.trim(),
+        email: form.email.trim().toLowerCase(),
+        password: form.password,
+        phone_number: e164,
+        phone_country: phone.country,
+        country_of_residence: form.country_of_residence,
+        role,
       });
-      toast.success('Account created successfully!');
-      // Force a full-page navigation so middleware/SSR see the new cookie
+      toast.success('Account created! Check your email to verify your address.');
       window.location.replace(redirectUrl);
-    } catch (error: unknown) {
-      // Parse field-specific errors from the backend
-      if (error && typeof error === 'object' && 'fieldErrors' in error) {
-        const fieldErrors = (error as { fieldErrors: Record<string, unknown> }).fieldErrors;
-        const messages = parseBackendErrors(fieldErrors);
-        messages.forEach((msg) => toast.error(msg));
-      } else if (error instanceof Error) {
-        toast.error(error.message || 'Registration failed. Please try again.');
+    } catch (err) {
+      if (err instanceof AuthError && Object.keys(err.fieldErrors).length) {
+        setErrors({ ...(err.fieldErrors as FieldErrors), form: err.message });
       } else {
-        toast.error('Registration failed. Please try again.');
+        setErrors({ form: err instanceof Error ? err.message : 'Registration failed. Please try again.' });
       }
     } finally {
       setIsLoading(false);
     }
   };
 
+  const loginHref = redirectUrl !== '/dashboard' ? `/login?redirect=${encodeURIComponent(redirectUrl)}` : '/login';
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-sand-100 via-secondary-50 to-primary-50 py-8 px-4 sm:py-12 sm:px-6 lg:px-8">
-      <div className="max-w-lg mx-auto">
-        {/* Logo */}
-        <div className="text-center mb-6">
+    <div className="min-h-screen bg-gradient-to-br from-sand-100 via-secondary-50 to-primary-50 px-4 py-8 sm:px-6 sm:py-12 lg:px-8">
+      <div className="mx-auto max-w-lg">
+        <div className="mb-6 text-center">
           <Link href="/" className="inline-flex items-center justify-center">
-            <img src="/logo.png" alt="StayAfrica" className="h-16 sm:h-20 w-auto" />
+            <img src="/logo.png" alt="StayAfrica" className="h-16 w-auto sm:h-20" />
           </Link>
         </div>
 
-        <div className="bg-white rounded-2xl shadow-elevated border border-primary-100 p-5 sm:p-8">
-          {/* Step indicator */}
-          <div className="flex items-center justify-center gap-2 mb-4">
-            {[1, 2, 3].map((step) => (
-              <div key={step} className="flex items-center">
-                <div
-                  className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full border-2 flex items-center justify-center text-sm font-semibold transition ${currentStep > step
-                      ? 'border-secondary-500 bg-secondary-500 text-white'
-                      : currentStep === step
-                        ? 'border-secondary-500 bg-secondary-50 text-secondary-700'
-                        : 'border-primary-200 text-primary-400'
-                    }`}
-                  aria-label={`Step ${step}`}
-                >
-                  {currentStep > step ? <CheckCircle2 className="w-5 h-5" /> : step}
-                </div>
-                {step < 3 && (
-                  <div
-                    className={`w-8 sm:w-12 h-0.5 mx-1.5 sm:mx-2 rounded-full transition ${currentStep > step ? 'bg-secondary-500' : 'bg-primary-200'
-                      }`}
-                  />
-                )}
-              </div>
-            ))}
-          </div>
+        <div className="rounded-2xl border border-primary-100 bg-white p-5 shadow-elevated sm:p-8">
+          <h1 className="mb-1 text-center text-2xl font-bold text-primary-900 sm:text-3xl">Create your account</h1>
+          <p className="mb-6 text-center text-sm text-primary-500">It takes less than a minute.</p>
 
-          <h1 className="text-2xl sm:text-3xl font-bold mb-1 text-center text-primary-900">
-            Create Your Account
-          </h1>
-          <p className="text-center text-sm text-primary-500 mb-6">
-            Step {currentStep} of 3 &middot; {
-              currentStep === 1 ? 'Personal Information' :
-                currentStep === 2 ? 'Account Credentials' :
-                  'Additional Details'
-            }
-          </p>
-
-          <form
-            ref={formRef}
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (currentStep === 3) {
-                handleSubmit(e);
-              } else {
-                handleNext();
-              }
-            }}
-            className="space-y-5 scroll-mt-24"
-          >
-            {/* Step 1: Personal Info (was Step 2) */}
-            {currentStep === 1 && (
-              <>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <Input
-                    label="First Name"
-                    type="text"
-                    value={formData.first_name}
-                    onChange={(e) => setFormData({ ...formData, first_name: e.target.value })}
-                    placeholder="John"
-                    error={errors.first_name}
-                    icon={<User className="w-5 h-5" />}
-                    required
-                  />
-
-                  <Input
-                    label="Last Name"
-                    type="text"
-                    value={formData.last_name}
-                    onChange={(e) => setFormData({ ...formData, last_name: e.target.value })}
-                    placeholder="Doe"
-                    error={errors.last_name}
-                    icon={<User className="w-5 h-5" />}
-                    required
-                  />
-                </div>
-
-                <Input
-                  label="Phone Number"
-                  type="tel"
-                  value={formData.phone_number}
-                  onChange={(e) => setFormData({ ...formData, phone_number: e.target.value })}
-                  placeholder="+1 (555) 123-4567"
-                  error={errors.phone_number}
-                  icon={<Phone className="w-5 h-5" />}
-                  required
-                />
-              </>
-            )}
-
-            {/* Step 2: Credentials (was Step 1) */}
-            {currentStep === 2 && (
-              <>
-                <Input
-                  label="Email Address"
-                  type="email"
-                  value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  placeholder="you@example.com"
-                  error={errors.email}
-                  icon={<Mail className="w-5 h-5" />}
-                  required
-                />
-
-                <Input
-                  label="Password"
-                  type="password"
-                  value={formData.password}
-                  onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                  placeholder="••••••••"
-                  error={errors.password}
-                  icon={<Lock className="w-5 h-5" />}
-                  required
-                />
-
-                <Input
-                  label="Confirm Password"
-                  type="password"
-                  value={formData.confirmPassword}
-                  onChange={(e) => setFormData({ ...formData, confirmPassword: e.target.value })}
-                  placeholder="••••••••"
-                  error={errors.confirmPassword}
-                  icon={<Lock className="w-5 h-5" />}
-                  required
-                />
-              </>
-            )}
-
-            {/* Step 3: Additional Details */}
-            {currentStep === 3 && (
-              <>
-                <Input
-                  label="Country of Residence"
-                  select
-                  options={[
-                    { value: '', label: 'Select your country' },
-                    ...availableCountries.map((c) => ({ value: c, label: c })),
-                  ]}
-                  value={formData.country_of_residence}
-                  onChange={(e) => setFormData({ ...formData, country_of_residence: e.target.value })}
-                  error={errors.country_of_residence}
-                  icon={<MapPin className="w-5 h-5" />}
-                  required
-                />
-
-                <div>
-                  <label className="block text-sm font-medium text-primary-900 mb-3">
-                    I want to
-                  </label>
-                  <div className="grid grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setFormData({ ...formData, role: 'guest' })}
-                      className={`p-3 sm:p-4 border-2 rounded-xl transition-all ${formData.role === 'guest'
-                          ? 'border-secondary-500 bg-secondary-50 shadow-sm'
-                          : 'border-primary-200 hover:border-primary-300'
-                        }`}
-                    >
-                      <div className="text-center">
-                        <div className="flex justify-center mb-2">
-                          <Luggage className="w-7 h-7 sm:w-8 sm:h-8 text-secondary-600" />
-                        </div>
-                        <div className="font-semibold text-sm sm:text-base text-primary-900">Book Stays</div>
-                        <div className="text-xs sm:text-sm text-primary-500 mt-0.5">Find places to stay</div>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFormData({ ...formData, role: 'host' })}
-                      className={`p-3 sm:p-4 border-2 rounded-xl transition-all ${formData.role === 'host'
-                          ? 'border-secondary-500 bg-secondary-50 shadow-sm'
-                          : 'border-primary-200 hover:border-primary-300'
-                        }`}
-                    >
-                      <div className="text-center">
-                        <div className="flex justify-center mb-2">
-                          <Home className="w-7 h-7 sm:w-8 sm:h-8 text-secondary-600" />
-                        </div>
-                        <div className="font-semibold text-sm sm:text-base text-primary-900">Host Properties</div>
-                        <div className="text-xs sm:text-sm text-primary-500 mt-0.5">List my property</div>
-                      </div>
-                    </button>
-                  </div>
-                </div>
-              </>
-            )}
-
-            {/* Navigation Buttons */}
-            <div className="flex gap-3 pt-2">
-              {currentStep > 1 && (
-                <Button
+          {/* Role */}
+          <fieldset className="mb-6">
+            <legend className="sr-only">I want to</legend>
+            <div className="grid grid-cols-2 gap-2 rounded-xl bg-primary-50 p-1">
+              {([
+                { value: 'guest', label: 'Book stays', icon: Luggage },
+                { value: 'host', label: 'Host my property', icon: Home },
+              ] as const).map(({ value, label, icon: Icon }) => (
+                <button
+                  key={value}
                   type="button"
-                  onClick={handleBack}
-                  variant="outline"
-                  size="lg"
-                  className="flex-1"
+                  role="radio"
+                  aria-checked={role === value}
+                  onClick={() => setRole(value)}
+                  className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold transition ${
+                    role === value ? 'bg-white text-secondary-700 shadow-sm' : 'text-primary-500 hover:text-primary-800'
+                  }`}
                 >
-                  <ArrowLeft className="w-4 h-4 mr-1" />
-                  Back
-                </Button>
-              )}
-
-              <Button
-                type="submit"
-                variant="secondary"
-                size="lg"
-                fullWidth={currentStep === 1}
-                isLoading={isLoading}
-                disabled={isLoading}
-                className={currentStep > 1 ? 'flex-1' : ''}
-              >
-                {currentStep === 3 ? 'Create Account' : 'Continue'}
-              </Button>
+                  <Icon className="h-4 w-4" />
+                  {label}
+                </button>
+              ))}
             </div>
-          </form>
+            {role === 'host' && (
+              <p className="mt-2 text-xs text-primary-500">
+                You can live anywhere — listings are currently available in Zimbabwe, South Africa, Botswana, Namibia and Zambia.
+              </p>
+            )}
+          </fieldset>
 
-          {/* Social Auth (only on step 1) */}
-          {currentStep === 1 && (
-            <>
-              <AuthDivider text="or" />
-              <SocialAuthButtons mode="signup" redirectUrl={redirectUrl} role={formData.role} />
-            </>
+          {errors.form && (
+            <div role="alert" className="mb-5 rounded-xl border border-error-200 bg-error-50 px-4 py-3 text-sm text-error-700">
+              {errors.form}
+            </div>
           )}
 
-          {/* Sign In Link */}
-          <div className="mt-6 text-center">
-            <p className="text-sm text-primary-500">
-              Already have an account?{' '}
-              <Link href={redirectUrl !== '/dashboard' ? `/login?redirect=${encodeURIComponent(redirectUrl)}` : '/login'} className="text-secondary-600 hover:text-secondary-700 font-semibold">
-                Sign In
-              </Link>
-            </p>
-          </div>
+          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Input
+                label="First name"
+                value={form.first_name}
+                onChange={(e) => update('first_name', e.target.value)}
+                autoComplete="given-name"
+                error={errors.first_name}
+                icon={<User className="h-5 w-5" />}
+                required
+              />
+              <Input
+                label="Last name"
+                value={form.last_name}
+                onChange={(e) => update('last_name', e.target.value)}
+                autoComplete="family-name"
+                error={errors.last_name}
+                required
+              />
+            </div>
+
+            <Input
+              label="Email"
+              type="email"
+              value={form.email}
+              onChange={(e) => update('email', e.target.value)}
+              placeholder="you@example.com"
+              autoComplete="email"
+              autoCapitalize="none"
+              spellCheck={false}
+              error={errors.email}
+              icon={<Mail className="h-5 w-5" />}
+              required
+            />
+
+            <PhoneInput
+              value={phone}
+              onChange={handlePhoneChange}
+              error={errors.phone_number}
+              helpText="Choose your country code, then type your number."
+              required
+            />
+
+            <CountrySelect
+              label="Country of residence"
+              value={form.country_of_residence}
+              onChange={(name) => {
+                setCountryTouched(true);
+                update('country_of_residence', name);
+              }}
+              error={errors.country_of_residence}
+              required
+            />
+
+            <div>
+              <Input
+                label="Password"
+                type="password"
+                value={form.password}
+                onChange={(e) => update('password', e.target.value)}
+                placeholder="Create a password"
+                autoComplete="new-password"
+                error={errors.password}
+                icon={<Lock className="h-5 w-5" />}
+                required
+              />
+              <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1" aria-label="Password requirements">
+                {PASSWORD_RULES.map((rule) => {
+                  const met = rule.test(form.password);
+                  return (
+                    <li
+                      key={rule.id}
+                      className={`flex items-center gap-1 text-xs ${met ? 'text-success-600' : 'text-primary-400'}`}
+                    >
+                      <Check className={`h-3.5 w-3.5 ${met ? 'opacity-100' : 'opacity-30'}`} aria-hidden />
+                      {rule.label}
+                      <span className="sr-only">{met ? '(met)' : '(not met)'}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+
+            <Button type="submit" variant="secondary" size="lg" fullWidth isLoading={isLoading} disabled={isLoading}>
+              {isLoading ? 'Creating account…' : role === 'host' ? 'Create host account' : 'Create account'}
+            </Button>
+          </form>
+
+          <AuthDivider text="or" />
+          <SocialAuthButtons mode="signup" redirectUrl={redirectUrl} role={role} />
+
+          <p className="mt-6 text-center text-sm text-primary-500">
+            Already have an account?{' '}
+            <Link href={loginHref} className="font-semibold text-secondary-600 hover:text-secondary-700">
+              Sign in
+            </Link>
+          </p>
         </div>
 
         <AuthFooter action="signup" />

@@ -2,14 +2,15 @@
 Two-Factor Authentication API Views
 """
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from django.contrib.auth import authenticate, get_user_model
 from drf_spectacular.utils import extend_schema, OpenApiResponse
 
 from .two_factor import TwoFactorService
-from .serializers import issue_token_pair
+from .serializers import issue_token_pair, UserProfileSerializer
+from .throttles import LoginRateThrottle, AnonLoginRateThrottle
 from .serializers_2fa import (
     TwoFactorSetupSerializer,
     TwoFactorVerifySerializer,
@@ -235,6 +236,8 @@ def regenerate_backup_codes(request):
     }
 )
 @api_view(['POST'])
+@permission_classes([AllowAny])
+@throttle_classes([LoginRateThrottle, AnonLoginRateThrottle])
 def login_with_2fa(request):
     """
     Login with 2FA support
@@ -248,29 +251,21 @@ def login_with_2fa(request):
     token = serializer.validated_data.get('token')
     backup_code = serializer.validated_data.get('backup_code')
     
-    # Authenticate user
-    try:
-        user = User.objects.get(email=email)
-    except User.DoesNotExist:
+    # Authenticate user (case-insensitive email, generic error message)
+    user = User.objects.filter(email__iexact=email.strip()).first()
+    if user is None or not user.check_password(password) or not user.is_active:
         return Response(
-            {'error': 'Invalid credentials'},
+            {'error': 'Incorrect email or password.'},
             status=status.HTTP_401_UNAUTHORIZED
         )
-    
-    # Check password
-    if not user.check_password(password):
-        return Response(
-            {'error': 'Invalid credentials'},
-            status=status.HTTP_401_UNAUTHORIZED
-        )
-    
+
     # Check if 2FA is enabled
     if user.two_factor_enabled:
         # Verify token or backup code
         if token:
             if not TwoFactorService.verify_token(user.two_factor_secret, token):
                 return Response(
-                    {'error': 'Invalid 2FA token'},
+                    {'error': 'That code is incorrect or has expired. Try the latest code from your authenticator app.'},
                     status=status.HTTP_401_UNAUTHORIZED
                 )
         elif backup_code:
@@ -292,14 +287,11 @@ def login_with_2fa(request):
     # Generate tokens
     token_pair = issue_token_pair(user)
     
+    from django.contrib.auth.models import update_last_login
+    update_last_login(None, user)
+
     return Response({
         'refresh': token_pair['refresh'],
         'access': token_pair['access'],
-        'user': {
-            'id': user.id,
-            'email': user.email,
-            'username': user.username,
-            'role': user.role,
-            'two_factor_enabled': user.two_factor_enabled
-        }
+        'user': UserProfileSerializer(user).data,
     })

@@ -26,6 +26,16 @@ import {
 import { AnalyticsDashboard } from '@/components/analytics';
 import { VerificationStatus } from '@/components/verification/VerificationStatus';
 import { useState } from 'react';
+import { API_BASE_URL } from '@/lib/auth-tokens';
+
+const API_ORIGIN = API_BASE_URL.replace(/\/api\/v1\/?$/, '');
+
+/** Media paths from the API may be absolute URLs, "/media/..." or bare keys. */
+function resolveMediaUrl(raw?: string | null): string | null {
+  if (!raw) return null;
+  if (/^https?:\/\//.test(raw)) return raw;
+  return `${API_ORIGIN}${raw.startsWith('/') ? raw : `/media/${raw}`}`;
+}
 import dynamic from 'next/dynamic';
 const ProtectedRoute = dynamic(() => import('@/components/auth/protected-route').then(m => m.ProtectedRoute), { ssr: false });
 
@@ -33,7 +43,58 @@ export function HostDashboard() {
   const { user, isAuthenticated } = useAuth();
   const [activeTab, setActiveTab] = useState<'overview' | 'analytics'>('overview');
 
-  if (user && user.role !== 'host') {
+  // Host endpoints are restricted to role === 'host' on the backend.
+  const canHost = user?.role === 'host';
+  const hostQueriesEnabled = isAuthenticated && canHost;
+
+  const { data: analytics, isLoading: loadingAnalytics } = useQuery({
+    queryKey: ['host', 'analytics'],
+    queryFn: async () => {
+      const response = await apiClient.getHostAnalytics();
+      return response.data;
+    },
+    enabled: hostQueriesEnabled,
+  });
+
+  const { data: propertiesData, isLoading: loadingProperties } = useQuery({
+    queryKey: ['host', 'properties'],
+    queryFn: async () => {
+      const response = await apiClient.getHostProperties();
+      return response.data;
+    },
+    enabled: hostQueriesEnabled,
+  });
+
+  const { data: checkinsData } = useQuery({
+    queryKey: ['host', 'checkins'],
+    queryFn: async () => {
+      const response = await apiClient.getUpcomingCheckins(7);
+      return response.data?.upcoming_checkins || [];
+    },
+    enabled: hostQueriesEnabled,
+  });
+
+  const { data: pendingData } = useQuery({
+    queryKey: ['host', 'pending'],
+    queryFn: async () => {
+      const response = await apiClient.getPendingActions();
+      return response.data;
+    },
+    enabled: hostQueriesEnabled,
+    refetchInterval: 30000,
+  });
+
+  const { data: performanceData } = useQuery({
+    queryKey: ['host', 'performance'],
+    queryFn: async () => {
+      const response = await apiClient.getPropertyPerformance();
+      return response.data?.properties || [];
+    },
+    enabled: hostQueriesEnabled,
+  });
+
+  // Early return only after every hook has run (Rules of Hooks).
+  if (user && !canHost) {
     return (
       <div className="min-h-screen bg-sand-100 flex items-center justify-center">
         <div className="card p-8 text-center max-w-md">
@@ -51,52 +112,6 @@ export function HostDashboard() {
       </div>
     );
   }
-
-  const { data: analytics, isLoading: loadingAnalytics } = useQuery({
-    queryKey: ['host', 'analytics'],
-    queryFn: async () => {
-      const response = await apiClient.getHostAnalytics();
-      return response.data;
-    },
-    enabled: isAuthenticated && user?.role === 'host',
-  });
-
-  const { data: propertiesData, isLoading: loadingProperties } = useQuery({
-    queryKey: ['host', 'properties'],
-    queryFn: async () => {
-      const response = await apiClient.getHostProperties();
-      return response.data;
-    },
-    enabled: isAuthenticated && user?.role === 'host',
-  });
-
-  const { data: checkinsData } = useQuery({
-    queryKey: ['host', 'checkins'],
-    queryFn: async () => {
-      const response = await apiClient.getUpcomingCheckins(7);
-      return response.data?.upcoming_checkins || [];
-    },
-    enabled: isAuthenticated && user?.role === 'host',
-  });
-
-  const { data: pendingData } = useQuery({
-    queryKey: ['host', 'pending'],
-    queryFn: async () => {
-      const response = await apiClient.getPendingActions();
-      return response.data;
-    },
-    enabled: isAuthenticated && user?.role === 'host',
-    refetchInterval: 30000,
-  });
-
-  const { data: performanceData } = useQuery({
-    queryKey: ['host', 'performance'],
-    queryFn: async () => {
-      const response = await apiClient.getPropertyPerformance();
-      return response.data?.properties || [];
-    },
-    enabled: isAuthenticated && user?.role === 'host',
-  });
 
   const stats = [
     {
@@ -299,9 +314,9 @@ export function HostDashboard() {
                           .filter((p: any) => p?.id)
                           .slice(0, 4)
                           .map((property: any) => {
-                            const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || (process.env.NODE_ENV === 'production' ? 'https://api.zimlegend.online' : 'http://localhost:8000');
-                            const rawImg = property.images?.[0]?.image_url || property.main_image_url || property.images?.[0]?.image || property.main_image;
-                            const img = rawImg ? (rawImg.startsWith('http') ? rawImg : `${API_BASE}${rawImg.startsWith('/') ? rawImg : `/media/${rawImg}`}`) : null;
+                            const img = resolveMediaUrl(
+                              property.images?.[0]?.image_url || property.main_image_url || property.images?.[0]?.image || property.main_image,
+                            );
                             return (
                               <Link
                                 key={property.id}

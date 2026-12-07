@@ -1,7 +1,8 @@
 from django.db import models
 from django.contrib.auth.models import AbstractUser
-from django.core.validators import RegexValidator
+from django.core.exceptions import ValidationError
 from django.utils import timezone
+from utils.phone import validate_phone_number
 
 class User(AbstractUser):
     ROLE_CHOICES = [
@@ -17,14 +18,10 @@ class User(AbstractUser):
     ]
     
     email = models.EmailField(unique=True)
+    # Stored in E.164 format (e.g. +447911123456); see utils/phone.py
     phone_number = models.CharField(
         max_length=20,
-        validators=[
-            RegexValidator(
-                regex=r'^\+?1?\d{9,15}$',
-                message='Phone number must be between 9 and 15 digits.'
-            )
-        ],
+        validators=[validate_phone_number],
         blank=True,
         null=True
     )

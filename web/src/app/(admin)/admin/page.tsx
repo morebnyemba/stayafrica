@@ -57,11 +57,14 @@ export default function AdminDashboard() {
       setLoading(true);
       setError(null);
 
-      const [statsData, bookingData, revenueData, activityData] = await Promise.allSettled([
+      // Everything in parallel: the spinner waits for the slowest request,
+      // not the sum of all of them.
+      const [statsData, bookingData, revenueData, activityData, propsData] = await Promise.allSettled([
         adminApi.getStats(),
         adminApi.getBookingAnalytics({ period: 'monthly' }),
         adminApi.getRevenueAnalytics({ period: 'monthly' }),
         adminApi.getAuditLogs({ per_page: 8 }),
+        adminApi.getProperties({ per_page: 100 }),
       ]);
 
       if (statsData.status === 'fulfilled') setStats(statsData.value);
@@ -71,17 +74,14 @@ export default function AdminDashboard() {
       if (revenueData.status === 'fulfilled') setRevenueAnalytics(revenueData.value);
       if (activityData.status === 'fulfilled') setRecentActivity(activityData.value.results || []);
 
-      // Load property type distribution from properties endpoint
-      try {
-        const propsData = await adminApi.getProperties({ per_page: 100 });
+      // Property type distribution (non-critical)
+      if (propsData.status === 'fulfilled') {
         const typeCounts: Record<string, number> = {};
-        (propsData.results || []).forEach((p: any) => {
+        (propsData.value.results || []).forEach((p: any) => {
           const pType = p.property_type || 'Other';
           typeCounts[pType] = (typeCounts[pType] || 0) + 1;
         });
         setPropertyTypes(Object.entries(typeCounts).map(([name, value]) => ({ name, value })));
-      } catch {
-        // Non-critical, leave empty
       }
     } catch (err) {
       setError('Failed to load dashboard');

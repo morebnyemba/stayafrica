@@ -112,7 +112,13 @@ class PropertyDetailSerializer(PropertySerializer):
         fields = PropertySerializer.Meta.fields + ['average_rating', 'review_count']
     
     def _get_review_stats(self, obj):
-        """Cache review stats to avoid duplicate queries"""
+        """Use queryset annotations when present; otherwise query (and cache)."""
+        if hasattr(obj, '_review_count'):
+            avg = obj._avg_rating
+            return {
+                'average_rating': round(avg, 1) if avg else None,
+                'review_count': obj._review_count or 0,
+            }
         if not hasattr(self, '_review_stats_cache'):
             self._review_stats_cache = {}
         if obj.id not in self._review_stats_cache:
@@ -189,7 +195,13 @@ class PropertyListSerializer(serializers.ModelSerializer):
         return ' '.join(p for p in parts if p) or obj.host.email
     
     def _get_review_stats(self, obj):
-        """Cache review stats to avoid duplicate queries"""
+        """Use queryset annotations when present; otherwise query (and cache)."""
+        if hasattr(obj, '_review_count'):
+            avg = obj._avg_rating
+            return {
+                'average_rating': round(avg, 1) if avg else None,
+                'review_count': obj._review_count or 0,
+            }
         if not hasattr(self, '_review_stats_cache'):
             self._review_stats_cache = {}
         if obj.id not in self._review_stats_cache:
@@ -216,14 +228,18 @@ class HostPropertyListSerializer(PropertyListSerializer):
     
     def get_total_bookings(self, obj):
         """Count total bookings for this property"""
+        if hasattr(obj, '_total_bookings'):
+            return obj._total_bookings or 0
         from apps.bookings.models import Booking
         return Booking.objects.filter(rental_property=obj).count()
-    
+
     def get_total_earnings(self, obj):
         """Calculate total earnings from completed bookings"""
+        if hasattr(obj, '_total_earnings'):
+            return float(obj._total_earnings or 0)
         from django.db.models import Sum, F
         from apps.bookings.models import Booking
-        
+
         earnings = Booking.objects.filter(
             rental_property=obj,
             status='completed'

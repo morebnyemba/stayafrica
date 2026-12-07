@@ -1,3 +1,5 @@
+import { parsePhoneNumberFromString } from 'libphonenumber-js';
+
 export function validateEmail(email: string): { isValid: boolean; error?: string } {
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   if (!emailRegex.test(email)) {
@@ -23,12 +25,11 @@ export function validatePassword(password: string): { isValid: boolean; error?: 
 }
 
 export function validatePhoneNumber(phone: string): { isValid: boolean; error?: string } {
-  // More flexible pattern that allows various international formats
-  // Allows: +, optional country code (1-3 digits), and 9-15 total digits
-  const cleaned = phone.replace(/[\s\-\(\)]/g, '');
-  const phoneRegex = /^\+?[0-9]{9,15}$/;
-  if (!phoneRegex.test(cleaned)) {
-    return { isValid: false, error: 'Please enter a valid phone number' };
+  // International numbers in any common format (spaces, dashes, brackets).
+  // For forms, prefer <PhoneInput> + checkPhone() from '@/lib/phone'.
+  const parsed = parsePhoneNumberFromString(phone.trim().replace(/^00/, '+'));
+  if (!parsed || !parsed.isValid()) {
+    return { isValid: false, error: 'Please enter a valid phone number including the country code' };
   }
   return { isValid: true };
 }

@@ -1,12 +1,15 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { useAuth } from '@/store/auth-store';
+import { useState, useEffect, useMemo } from 'react';
+import { useAuth, AuthError } from '@/store/auth-store';
 import dynamic from 'next/dynamic';
 const ProtectedRoute = dynamic(() => import('@/components/auth/protected-route').then(m => m.ProtectedRoute), { ssr: false });
-import { User, Mail, Phone, MapPin, CreditCard, Shield, Bell, Camera, Save, Loader2, Heart } from 'lucide-react';
+import { User, Mail, CreditCard, Shield, Bell, Camera, Save, Loader2, Heart } from 'lucide-react';
 import { toast } from 'react-hot-toast';
-import { WORLD_COUNTRIES } from '@/lib/countries';
+import { CountrySelect } from '@/components/forms/CountrySelect';
+import { PhoneInput } from '@/components/forms/PhoneInput';
+import { checkPhone, splitE164, type PhoneValue } from '@/lib/phone';
+import { findCountryByName, guessCountryCode } from '@/lib/country-data';
 import { Button } from '@/components/ui/Button';
 import TwoFactorSettings from '@/components/settings/TwoFactorSettings';
 import { apiClient } from '@/services/api-client';
@@ -18,13 +21,18 @@ export function ProfileContent() {
   const { user, updateProfile } = useAuth();
   const [activeTab, setActiveTab] = useState<Tab>('profile');
   const [isLoading, setIsLoading] = useState(false);
+  const fallbackCountry = useMemo(
+    () => findCountryByName(user?.country_of_residence)?.code ?? guessCountryCode(),
+    [user?.country_of_residence],
+  );
   const [formData, setFormData] = useState({
     first_name: user?.first_name || '',
     last_name: user?.last_name || '',
     email: user?.email || '',
-    phone_number: user?.phone_number || '',
     country_of_residence: user?.country_of_residence || '',
   });
+  const [phone, setPhone] = useState<PhoneValue>(() => splitE164(user?.phone_number, fallbackCountry));
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   // Sync form data when user data loads or changes
   useEffect(() => {
@@ -33,22 +41,40 @@ export function ProfileContent() {
         first_name: user.first_name || '',
         last_name: user.last_name || '',
         email: user.email || '',
-        phone_number: user.phone_number || '',
         country_of_residence: user.country_of_residence || '',
       });
+      setPhone(splitE164(user.phone_number, fallbackCountry));
     }
-  }, [user]);
+  }, [user, fallbackCountry]);
 
   const handleUpdateProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsLoading(true);
+    const errs: Record<string, string> = {};
+    let phoneNumber = '';
+    if (phone.national.trim()) {
+      const check = checkPhone(phone);
+      if (check.valid) phoneNumber = check.e164;
+      else errs.phone_number = check.error;
+    }
+    if (!formData.first_name.trim()) errs.first_name = 'First name is required';
+    if (!formData.last_name.trim()) errs.last_name = 'Last name is required';
+    setFieldErrors(errs);
+    if (Object.keys(errs).length) return;
 
+    setIsLoading(true);
     try {
-      await updateProfile(formData);
-      toast.success('Profile updated successfully!');
+      // Email is not editable here (it is the login identifier).
+      await updateProfile({
+        first_name: formData.first_name.trim(),
+        last_name: formData.last_name.trim(),
+        country_of_residence: formData.country_of_residence,
+        phone_number: phoneNumber,
+        phone_country: phone.country,
+      });
+      toast.success('Profile updated');
     } catch (error) {
-      toast.error('Failed to update profile');
-      console.error('Update error:', error);
+      if (error instanceof AuthError) setFieldErrors(error.fieldErrors);
+      toast.error(error instanceof Error ? error.message : 'Failed to update profile');
     } finally {
       setIsLoading(false);
     }
@@ -187,49 +213,32 @@ export function ProfileContent() {
                           id="email"
                           type="email"
                           value={formData.email}
-                          onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                          className="w-full pl-10 pr-4 py-3 bg-sand-50 border border-primary-200 rounded-lg focus:ring-2 focus:ring-secondary-500 focus:border-transparent text-primary-900"
+                          readOnly
+                          aria-describedby="email-help"
+                          className="w-full pl-10 pr-4 py-3 bg-neutral-100 border border-primary-200 rounded-lg text-primary-600 cursor-not-allowed"
                         />
                       </div>
+                      <p id="email-help" className="mt-1 text-xs text-primary-500">
+                        Your email is your sign-in ID. Contact support to change it.
+                      </p>
                     </div>
 
-                    <div>
-                      <label htmlFor="phone_number" className="block text-sm font-medium text-primary-900 mb-2">
-                        Phone Number
-                      </label>
-                      <div className="relative">
-                        <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-primary-400" />
-                        <input
-                          id="phone_number"
-                          type="tel"
-                          value={formData.phone_number}
-                          onChange={(e) => setFormData({ ...formData, phone_number: e.target.value })}
-                          className="w-full pl-10 pr-4 py-3 bg-sand-50 border border-primary-200 rounded-lg focus:ring-2 focus:ring-secondary-500 focus:border-transparent text-primary-900"
-                        />
-                      </div>
-                    </div>
+                    <PhoneInput
+                      label="Phone number"
+                      value={phone}
+                      onChange={(v) => {
+                        setPhone(v);
+                        setFieldErrors((prev) => ({ ...prev, phone_number: '' }));
+                      }}
+                      error={fieldErrors.phone_number}
+                    />
 
-                    <div>
-                      <label htmlFor="country_of_residence" className="block text-sm font-medium text-primary-900 mb-2">
-                        Country of Residence
-                      </label>
-                      <div className="relative">
-                        <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-primary-400" />
-                        <select
-                          id="country_of_residence"
-                          value={formData.country_of_residence}
-                          onChange={(e) => setFormData({ ...formData, country_of_residence: e.target.value })}
-                          className="w-full pl-10 pr-4 py-3 bg-sand-50 border border-primary-200 rounded-lg focus:ring-2 focus:ring-secondary-500 focus:border-transparent text-primary-900"
-                        >
-                          <option value="">Select your country</option>
-                          {WORLD_COUNTRIES.map((country) => (
-                            <option key={country.code} value={country.name}>
-                              {country.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
+                    <CountrySelect
+                      label="Country of residence"
+                      value={formData.country_of_residence}
+                      onChange={(name) => setFormData({ ...formData, country_of_residence: name })}
+                      error={fieldErrors.country_of_residence}
+                    />
 
                     <div className="flex gap-4 pt-6">
                       <Button

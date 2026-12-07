@@ -1,6 +1,7 @@
 import type { Config } from 'tailwindcss';
 import forms from '@tailwindcss/forms';
 import typography from '@tailwindcss/typography';
+import defaultColors from 'tailwindcss/colors';
 
 const config: Config = {
   content: [
@@ -48,6 +49,11 @@ const config: Config = {
           800: '#574933',
           900: '#392d1f',
         },
+        // Semantic colours used by shared form components (Input, alerts).
+        error: defaultColors.red,
+        success: defaultColors.green,
+        warning: defaultColors.amber,
+        info: defaultColors.sky,
         moss: '#3a5c50',
         forest: '#122f26',
         savanna: '#0a1a15',

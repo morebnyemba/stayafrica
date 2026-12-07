@@ -3,6 +3,11 @@
 import { useState } from 'react';
 import Modal from './Modal';
 import { User } from '@/types';
+import { CountrySelect } from '@/components/forms/CountrySelect';
+import { PhoneInput } from '@/components/forms/PhoneInput';
+import { checkPhone, splitE164, type PhoneValue } from '@/lib/phone';
+import { extractApiError } from '@/lib/auth-tokens';
+import { findCountryByName } from '@/lib/country-data';
 
 interface UserModalProps {
   isOpen: boolean;
@@ -13,6 +18,10 @@ interface UserModalProps {
 
 export default function UserModal({ isOpen, onClose, onSave, user }: UserModalProps) {
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [phone, setPhone] = useState<PhoneValue>(() =>
+    splitE164(user?.phone_number, findCountryByName(user?.country_of_residence)?.code ?? 'ZW'),
+  );
   const [formData, setFormData] = useState({
     first_name: user?.first_name || '',
     last_name: user?.last_name || '',
@@ -30,14 +39,25 @@ export default function UserModal({ isOpen, onClose, onSave, user }: UserModalPr
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError('');
+    let phoneNumber = '';
+    if (phone.national.trim()) {
+      const check = checkPhone(phone);
+      if (!check.valid) {
+        setError(check.error);
+        return;
+      }
+      phoneNumber = check.e164;
+    }
     setLoading(true);
     try {
       const { password, ...rest } = formData;
-      const dataToSave = user ? rest : { ...rest, password };
+      const base = { ...rest, phone_number: phoneNumber };
+      const dataToSave = user ? base : { ...base, password };
       await onSave(dataToSave);
       onClose();
-    } catch (error) {
-      console.error('Error saving user:', error);
+    } catch (err: any) {
+      setError(extractApiError(err?.response?.data, 'Could not save user.').message);
     } finally {
       setLoading(false);
     }
@@ -109,30 +129,20 @@ export default function UserModal({ isOpen, onClose, onSave, user }: UserModalPr
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className="block text-sm font-medium text-primary-700 mb-1">
-              Country of Residence
-            </label>
-            <input
-              type="text"
-              value={formData.country_of_residence}
-              onChange={(e) => setFormData({ ...formData, country_of_residence: e.target.value })}
-              className="w-full px-3 py-2 border border-primary-300 rounded-lg focus:ring-2 focus:ring-[#D9B168] focus:border-transparent"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-primary-700 mb-1">
-              Phone Number
-            </label>
-            <input
-              type="tel"
-              value={formData.phone_number}
-              onChange={(e) => setFormData({ ...formData, phone_number: e.target.value })}
-              className="w-full px-3 py-2 border border-primary-300 rounded-lg focus:ring-2 focus:ring-[#D9B168] focus:border-transparent"
-            />
-          </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <CountrySelect
+            label="Country of residence"
+            value={formData.country_of_residence}
+            onChange={(name) => setFormData({ ...formData, country_of_residence: name })}
+          />
+          <PhoneInput label="Phone number" value={phone} onChange={setPhone} />
         </div>
+
+        {error && (
+          <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+            {error}
+          </p>
+        )}
 
         <div>
           <label className="block text-sm font-medium text-primary-700 mb-1">
