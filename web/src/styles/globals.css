@@ -1,3 +1,17 @@
+/*
+ * Country flag emoji for Windows, which shows letters (e.g. "ZW") instead.
+ * unicode-range limits the font to flag characters, so it only downloads on
+ * pages that show a flag. Twemoji Country Flags: MIT / CC-BY 4.0, see
+ * /fonts/TwemojiCountryFlags-LICENSE.md.
+ */
+@font-face {
+  font-family: 'Twemoji Country Flags';
+  src: url('/fonts/TwemojiCountryFlags.woff2') format('woff2');
+  unicode-range: U+1F1E6-1F1FF, U+1F3F4, U+E0062-E0063, U+E0065, U+E0067, U+E006C, U+E006E,
+    U+E0073-E0074, U+E0077, U+E007F;
+  font-display: swap;
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

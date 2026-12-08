@@ -2,6 +2,7 @@ import type { Config } from 'tailwindcss';
 import forms from '@tailwindcss/forms';
 import typography from '@tailwindcss/typography';
 import defaultColors from 'tailwindcss/colors';
+import defaultTheme from 'tailwindcss/defaultTheme';
 
 const config: Config = {
   content: [
@@ -12,6 +13,11 @@ const config: Config = {
 
   theme: {
     extend: {
+      fontFamily: {
+        // Windows doesn't draw flag emoji (🇬🇧 shows as "GB"). This font only
+        // covers flag characters (see globals.css), so other text is unchanged.
+        sans: ['"Twemoji Country Flags"', ...defaultTheme.fontFamily.sans],
+      },
       colors: {
         primary: {
           50: '#f2f5f4',
