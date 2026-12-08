@@ -113,7 +113,13 @@ export default function LoginScreen() {
       }
       setLoginSuccess(true);
     } catch (err: any) {
-      setError(getApiErrorMessage(err, "That code didn’t work. Please try again."));
+      if (err?.response?.data?.challenge_expired) {
+        // The 2FA step lasts 5 minutes; start over.
+        handleCancel2FA();
+        setError("That took a little too long. Please sign in again.");
+      } else {
+        setError(getApiErrorMessage(err, "That code didn’t work. Please try again."));
+      }
       setLoading(false);
     }
   };
@@ -140,7 +146,11 @@ export default function LoginScreen() {
       }
       setLoginSuccess(true);
     } catch (err: any) {
-      if (err?.message?.includes('cancelled') || err?.message?.includes('dismiss')) {
+      if (err?.twoFactorRequired) {
+        // Provider sign-in done; the account also needs its authenticator code.
+        setShow2FA(true);
+        setError(null);
+      } else if (err?.message?.includes('cancelled') || err?.message?.includes('dismiss')) {
         // User cancelled — don't show error
       } else {
         setError(getApiErrorMessage(err, `${provider} sign-in failed. Please try again.`));

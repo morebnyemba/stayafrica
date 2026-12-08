@@ -13,14 +13,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
-import { apiClient } from '@/services/api-client';
+import { apiClient, getApiErrorMessage } from '@/services/api-client';
 import { AppDialog, AppDialogAction } from '@/components/common/AppDialog';
 
 type ScreenState = 'loading' | 'status' | 'setup' | 'verify' | 'backup-codes' | 'disable';
 
 interface TwoFAStatus {
   two_factor_enabled: boolean;
-  has_backup_codes: boolean;
+  /** False for accounts created with Google/Facebook/Apple. */
+  has_password: boolean;
   backup_codes_remaining: number;
 }
 
@@ -116,21 +117,29 @@ export default function SecurityScreen() {
     }
   };
 
+  // Accounts without a password confirm sensitive changes with a code.
+  const hasPassword = status?.has_password !== false;
+  const confirmation = () =>
+    hasPassword ? { password } : { token: password.replace(/\D/g, '') };
+  const confirmMissing = () =>
+    hasPassword ? !password : password.replace(/\D/g, '').length !== 6;
+  const confirmPrompt = hasPassword ? 'Please enter your password' : 'Please enter the 6-digit code from your authenticator app';
+
   // Disable 2FA
   const handleDisable = async () => {
-    if (!password) {
-      setError('Please enter your password');
+    if (confirmMissing()) {
+      setError(confirmPrompt);
       return;
     }
     try {
       setBusy(true);
       setError('');
-      await apiClient.disable2FA(password);
+      await apiClient.disable2FA(confirmation());
       setPassword('');
       openDialog('Success', '2FA has been disabled');
       loadStatus();
     } catch (err: any) {
-      setError(err?.response?.data?.error || 'Invalid password');
+      setError(getApiErrorMessage(err, hasPassword ? 'Incorrect password' : 'That code didn’t work'));
     } finally {
       setBusy(false);
     }
@@ -138,19 +147,19 @@ export default function SecurityScreen() {
 
   // Regenerate backup codes
   const handleRegenerateCodes = async () => {
-    if (!password) {
-      setError('Please enter your password');
+    if (confirmMissing()) {
+      setError(confirmPrompt);
       return;
     }
     try {
       setBusy(true);
       setError('');
-      const data = await apiClient.regenerateBackupCodes(password);
+      const data = await apiClient.regenerateBackupCodes(confirmation());
       setBackupCodes(data.backup_codes);
       setPassword('');
       setScreen('backup-codes');
     } catch (err: any) {
-      setError(err?.response?.data?.error || 'Failed to regenerate codes');
+      setError(getApiErrorMessage(err, 'Failed to regenerate codes'));
     } finally {
       setBusy(false);
     }
@@ -286,8 +295,7 @@ export default function SecurityScreen() {
                   onPress={() => {
                     setError('');
                     setPassword('');
-                    setScreen('disable'); // reuse disable screen for password entry, then regenerate
-                    // Actually let's make a separate flow
+                    setScreen('disable'); // shared confirmation screen offers both actions
                   }}
                 >
                   <Text className="text-white font-semibold">Regenerate Backup Codes</Text>
@@ -509,20 +517,25 @@ export default function SecurityScreen() {
               <View className="w-10 h-10 rounded-full bg-red-100 items-center justify-center">
                 <Ionicons name="warning" size={24} color="#EF4444" />
               </View>
-              <Text className="text-lg font-bold text-forest ml-3">Confirm with Password</Text>
+              <Text className="text-lg font-bold text-forest ml-3">{hasPassword ? 'Confirm with Password' : 'Confirm with Code'}</Text>
             </View>
 
             <Text className="text-gray-500 text-sm mb-4">
-              Enter your account password to continue.
+              {hasPassword
+                ? 'Enter your account password to continue.'
+                : 'You signed up with Google, Facebook or Apple, so confirm with a current code from your authenticator app.'}
             </Text>
 
             <TextInput
               className="bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-forest"
-              placeholder="Your password"
+              placeholder={hasPassword ? 'Your password' : '6-digit code'}
               placeholderTextColor="#9CA3AF"
-              secureTextEntry
+              secureTextEntry={hasPassword}
+              keyboardType={hasPassword ? 'default' : 'number-pad'}
+              textContentType={hasPassword ? 'password' : 'oneTimeCode'}
+              maxLength={hasPassword ? undefined : 6}
               value={password}
-              onChangeText={setPassword}
+              onChangeText={(v) => setPassword(hasPassword ? v : v.replace(/\D/g, ''))}
               autoFocus
             />
 
@@ -541,8 +554,8 @@ export default function SecurityScreen() {
               <TouchableOpacity
                 className="flex-1 bg-red-500 rounded-xl py-3 items-center"
                 onPress={handleDisable}
-                disabled={busy || !password}
-                style={{ opacity: busy || !password ? 0.5 : 1 }}
+                disabled={busy || confirmMissing()}
+                style={{ opacity: busy || confirmMissing() ? 0.5 : 1 }}
               >
                 {busy ? (
                   <ActivityIndicator color="white" />
@@ -558,8 +571,8 @@ export default function SecurityScreen() {
               <TouchableOpacity
                 className="bg-blue-50 rounded-xl py-3 items-center"
                 onPress={handleRegenerateCodes}
-                disabled={busy || !password}
-                style={{ opacity: busy || !password ? 0.5 : 1 }}
+                disabled={busy || confirmMissing()}
+                style={{ opacity: busy || confirmMissing() ? 0.5 : 1 }}
               >
                 {busy ? (
                   <ActivityIndicator color="#3B82F6" />

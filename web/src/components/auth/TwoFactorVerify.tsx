@@ -2,17 +2,20 @@
 
 import { useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
-import { useAuthStore } from '@/store/auth-store';
+import { AuthError, useAuthStore } from '@/store/auth-store';
 import type { User } from '@/types';
 
 interface TwoFactorVerifyProps {
-  email: string;
-  password: string;
   onSuccess: (user: User | null) => void;
-  onBack: () => void;
+  /** Leave the 2FA step. `message` explains why when the step timed out. */
+  onBack: (message?: string) => void;
 }
 
-export default function TwoFactorVerify({ email, password, onSuccess, onBack }: TwoFactorVerifyProps) {
+/**
+ * Second sign-in step for accounts with 2FA, after either password or
+ * Google/Facebook/Apple sign-in. Uses the pending challenge in the auth store.
+ */
+export default function TwoFactorVerify({ onSuccess, onBack }: TwoFactorVerifyProps) {
   const loginWith2FA = useAuthStore((s) => s.loginWith2FA);
   const loginWithBackupCode = useAuthStore((s) => s.loginWithBackupCode);
   const [code, setCode] = useState('');
@@ -25,11 +28,13 @@ export default function TwoFactorVerify({ email, password, onSuccess, onBack }: 
     setIsLoading(true);
     setError('');
     try {
-      const user = backup
-        ? await loginWithBackupCode(email, password, value.trim())
-        : await loginWith2FA(email, password, value);
+      const user = backup ? await loginWithBackupCode(value.trim()) : await loginWith2FA(value);
       onSuccess(user);
     } catch (err) {
+      if (err instanceof AuthError && err.challengeExpired) {
+        onBack('That took a little too long. Please sign in again.');
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Verification failed. Please try again.');
       if (!backup) setCode('');
     } finally {
@@ -128,7 +133,7 @@ export default function TwoFactorVerify({ email, password, onSuccess, onBack }: 
           >
             {useBackupCode ? 'Use authenticator app' : 'Use a backup code'}
           </button>
-          <button type="button" onClick={onBack} className="text-primary-500 hover:text-primary-700">
+          <button type="button" onClick={() => onBack()} className="text-primary-500 hover:text-primary-700">
             ← Back
           </button>
         </div>

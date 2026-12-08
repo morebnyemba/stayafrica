@@ -153,12 +153,11 @@ export function LoginContent({ loginMode = 'universal' }: LoginContentProps) {
             </Link>
           </div>
           <TwoFactorVerify
-            email={twoFactorPending.email}
-            password={twoFactorPending.password}
             onSuccess={finishLogin}
-            onBack={() => {
+            onBack={(message) => {
               setShowTwoFactor(false);
               clearTwoFactorPending();
+              if (message) setErrors({ form: message });
             }}
           />
         </div>

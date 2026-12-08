@@ -45,9 +45,20 @@ function writeCachedUser(user: User | null) {
   op.catch(() => undefined);
 }
 
+/** Second sign-in step for 2FA accounts (password or social sign-in). */
 interface TwoFactorPending {
   email: string;
-  password: string;
+  /** Short-lived signed ticket from the server; the password is never kept. */
+  challenge: string;
+}
+
+/** Thrown by sign-in calls when the account needs its authenticator code. */
+export class TwoFactorRequiredError extends Error {
+  twoFactorRequired = true;
+  constructor() {
+    super('2FA_REQUIRED');
+    this.name = 'TwoFactorRequiredError';
+  }
 }
 
 interface AuthContextType {
@@ -156,22 +167,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return profile;
   };
 
+  /** If the response asks for 2FA, remember the challenge and stop here. */
+  const requireSecondFactorIfNeeded = (result: { two_factor_required?: boolean; email?: string; challenge?: string }, email = '') => {
+    if (!result?.two_factor_required) return;
+    if (!result.challenge) throw new Error('Please sign in again.');
+    setTwoFactorPending({ email: result.email || email, challenge: result.challenge });
+    throw new TwoFactorRequiredError();
+  };
+
   const login = async (email: string, password: string) => {
     try {
       const result = await apiClient.login(email, password);
-
-      // Check if 2FA is required
-      if (result.two_factor_required) {
-        setTwoFactorPending({ email, password });
-        const err = new Error('2FA_REQUIRED');
-        (err as any).twoFactorRequired = true;
-        throw err;
-      }
+      requireSecondFactorIfNeeded(result, email);
 
       const profile = await finishAuth(result);
       logInfo('User logged in successfully', { userId: profile.id });
     } catch (error) {
-      logError('Login failed', error, { email });
+      if (!(error instanceof TwoFactorRequiredError)) logError('Login failed', error, { email });
       throw error;
     }
   };
@@ -179,7 +191,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const loginWith2FA = async (token: string) => {
     if (!twoFactorPending) throw new Error('No pending 2FA session');
     try {
-      const result = await apiClient.loginWith2FA(twoFactorPending.email, twoFactorPending.password, token);
+      const result = await apiClient.completeTwoFactorLogin(twoFactorPending.challenge, { token: token.replace(/\D/g, '') });
       const profile = await finishAuth(result);
       logInfo('User logged in with 2FA', { userId: profile.id });
     } catch (error) {
@@ -191,7 +203,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const loginWithBackupCode = async (backupCode: string) => {
     if (!twoFactorPending) throw new Error('No pending 2FA session');
     try {
-      const result = await apiClient.loginWithBackupCode(twoFactorPending.email, twoFactorPending.password, backupCode);
+      const result = await apiClient.completeTwoFactorLogin(twoFactorPending.challenge, { backup_code: backupCode.trim() });
       const profile = await finishAuth(result);
       logInfo('User logged in with backup code', { userId: profile.id });
     } catch (error) {
@@ -207,10 +219,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const loginWithGoogle = async () => {
     try {
       const result = await socialAuthService.loginWithGoogle();
+      requireSecondFactorIfNeeded(result);
       await finishAuth(result);
       logInfo('User logged in with Google', { userId: result.user?.id });
     } catch (error) {
-      logError('Google login failed', error);
+      if (!(error instanceof TwoFactorRequiredError)) logError('Google login failed', error);
       throw error;
     }
   };
@@ -218,10 +231,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const loginWithFacebook = async () => {
     try {
       const result = await socialAuthService.loginWithFacebook();
+      requireSecondFactorIfNeeded(result);
       await finishAuth(result);
       logInfo('User logged in with Facebook', { userId: result.user?.id });
     } catch (error) {
-      logError('Facebook login failed', error);
+      if (!(error instanceof TwoFactorRequiredError)) logError('Facebook login failed', error);
       throw error;
     }
   };
@@ -229,10 +243,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const loginWithApple = async () => {
     try {
       const result = await socialAuthService.loginWithApple();
+      requireSecondFactorIfNeeded(result);
       await finishAuth(result);
       logInfo('User logged in with Apple', { userId: result.user?.id });
     } catch (error) {
-      logError('Apple login failed', error);
+      if (!(error instanceof TwoFactorRequiredError)) logError('Apple login failed', error);
       throw error;
     }
   };

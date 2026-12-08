@@ -70,11 +70,14 @@ const secureStorage = {
   },
 };
 
-interface TokenResponse {
+export interface TokenResponse {
   access: string;
   refresh: string;
   user?: User;
+  /** Set for 2FA accounts: no tokens yet, finish with the challenge. */
   two_factor_required?: boolean;
+  email?: string;
+  challenge?: string;
 }
 
 /** Thrown when the refresh token is rejected: the user must sign in again. */
@@ -232,25 +235,16 @@ class APIClient {
     return response.data;
   }
 
-  async loginWith2FA(email: string, password: string, token: string): Promise<TokenResponse> {
-    const response = await this.client.post('/auth/login/2fa/', {
-      email,
-      password,
-      token,
-    });
-    const { access, refresh } = response.data || {};
-    if (access && refresh) {
-      await this.saveTokens(String(access), String(refresh));
-    }
-    return response.data;
-  }
-
-  async loginWithBackupCode(email: string, password: string, backupCode: string): Promise<TokenResponse> {
-    const response = await this.client.post('/auth/login/2fa/', {
-      email,
-      password,
-      backup_code: backupCode,
-    });
+  /**
+   * Second sign-in step for 2FA accounts. `challenge` comes from the first
+   * step (password or Google/Facebook/Apple sign-in), so the app never keeps
+   * the user's password.
+   */
+  async completeTwoFactorLogin(
+    challenge: string,
+    proof: { token: string } | { backup_code: string },
+  ): Promise<TokenResponse> {
+    const response = await this.client.post('/auth/login/2fa/', { challenge, ...proof });
     const { access, refresh } = response.data || {};
     if (access && refresh) {
       await this.saveTokens(String(access), String(refresh));
@@ -814,7 +808,8 @@ class APIClient {
   // Two-Factor Authentication
   async get2FAStatus(): Promise<{
     two_factor_enabled: boolean;
-    has_backup_codes: boolean;
+    /** False for Google/Facebook/Apple accounts: confirm changes with a code. */
+    has_password: boolean;
     backup_codes_remaining: number;
   }> {
     return (await this.client.get('/2fa/status/')).data;
@@ -833,16 +828,19 @@ class APIClient {
     return (await this.client.post('/2fa/enable/', { token })).data;
   }
 
-  async disable2FA(password: string): Promise<{ message: string; two_factor_enabled: boolean }> {
-    return (await this.client.post('/2fa/disable/', { password })).data;
+  /** Confirm with the account password, or an authenticator code for accounts without one. */
+  async disable2FA(confirm: { password: string } | { token: string }): Promise<{ message: string; two_factor_enabled: boolean }> {
+    return (await this.client.post('/2fa/disable/', confirm)).data;
   }
 
   async verify2FAToken(token: string): Promise<{ message: string; valid: boolean }> {
     return (await this.client.post('/2fa/verify/', { token })).data;
   }
 
-  async regenerateBackupCodes(password: string): Promise<{ message: string; backup_codes: string[] }> {
-    return (await this.client.post('/2fa/backup-codes/regenerate/', { password })).data;
+  async regenerateBackupCodes(
+    confirm: { password: string } | { token: string },
+  ): Promise<{ message: string; backup_codes: string[] }> {
+    return (await this.client.post('/2fa/backup-codes/regenerate/', confirm)).data;
   }
 
   // Experiences - Guest

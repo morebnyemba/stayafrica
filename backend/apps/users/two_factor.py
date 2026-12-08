@@ -27,7 +27,6 @@ class TwoFactorService:
         Generate a provisioning URI for TOTP
         Used to create QR codes for authenticator apps
         """
-        token = ''.join(ch for ch in str(token) if ch.isdigit())
         totp = pyotp.TOTP(secret)
         return totp.provisioning_uri(
             name=user.email,

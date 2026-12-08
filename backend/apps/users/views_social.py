@@ -14,6 +14,7 @@ from allauth.socialaccount.models import SocialApp
 from drf_spectacular.utils import extend_schema, OpenApiResponse, inline_serializer
 from rest_framework import serializers
 from apps.users.serializers import issue_token_pair, UserProfileSerializer
+from apps.users.two_factor_challenge import two_factor_required_response
 from django.contrib.auth.models import update_last_login
 from utils.decorators import api_ratelimit
 
@@ -300,7 +301,7 @@ def _get_or_create_social_user(provider: str, social_id: str, email: str,
         },
     ),
     responses={
-        200: OpenApiResponse(description='JWT tokens + user'),
+        200: OpenApiResponse(description='JWT tokens + user, or {two_factor_required, challenge} for 2FA accounts'),
         400: OpenApiResponse(description='Missing or invalid data'),
         401: OpenApiResponse(description='Authentication failed'),
     },
@@ -423,6 +424,12 @@ def social_login(request, provider):
             {'detail': 'This account has been deactivated. Please contact support.'},
             status=status.HTTP_403_FORBIDDEN,
         )
+
+    # ── Second factor ────────────────────────────────────────────
+    # Signing in with a provider proves the first factor only. Accounts with
+    # 2FA get a short-lived challenge; the client finishes at /auth/login/2fa/.
+    if user.two_factor_enabled:
+        return Response(two_factor_required_response(user))
 
     # ── Issue JWT ────────────────────────────────────────────────
     token_pair = issue_token_pair(user)

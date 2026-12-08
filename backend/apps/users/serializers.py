@@ -254,7 +254,8 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         self.user = user
 
         if user.two_factor_enabled:
-            return {'two_factor_required': True, 'email': user.email}
+            from apps.users.two_factor_challenge import two_factor_required_response
+            return two_factor_required_response(user)
 
         refresh = self.get_token(user)
         if jwt_settings.UPDATE_LAST_LOGIN:

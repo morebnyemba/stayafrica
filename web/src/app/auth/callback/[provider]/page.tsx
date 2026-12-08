@@ -6,16 +6,30 @@ import { useAuthStore } from '@/store/auth-store';
 import { API_BASE_URL as API_BASE, extractApiError } from '@/lib/auth-tokens';
 import { Loader2, AlertCircle, CheckCircle2 } from 'lucide-react';
 import Link from 'next/link';
+import TwoFactorVerify from '@/components/auth/TwoFactorVerify';
+
+/** Go where the user was heading before sign-in, or the dashboard. */
+function redirectAfterLogin() {
+  const savedRedirect = localStorage.getItem('auth_redirect');
+  const destination =
+    savedRedirect && savedRedirect.startsWith('/') && !savedRedirect.startsWith('//')
+      ? savedRedirect
+      : '/dashboard';
+  localStorage.removeItem('auth_redirect');
+  window.location.replace(destination);
+}
 
 
 export default function OAuthCallbackPage() {
   const params = useParams();
   const searchParams = useSearchParams();
   const completeLogin = useAuthStore((s) => s.completeLogin);
+  const startTwoFactor = useAuthStore((s) => s.startTwoFactor);
+  const clearTwoFactorPending = useAuthStore((s) => s.clearTwoFactorPending);
   // The auth code is single-use: never exchange it twice (React strict mode
   // runs effects twice in development).
   const handled = useRef(false);
-  const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
+  const [status, setStatus] = useState<'loading' | 'two-factor' | 'success' | 'error'>('loading');
   const [errorMessage, setErrorMessage] = useState('');
 
   const provider = params.provider as string;
@@ -71,17 +85,15 @@ export default function OAuthCallbackPage() {
 
         if (response.ok) {
           const data = await response.json();
+          if (data.two_factor_required) {
+            // Account has 2FA: the provider sign-in is only the first step.
+            startTwoFactor(data);
+            setStatus('two-factor');
+            return;
+          }
           await completeLogin(data);
           setStatus('success');
-
-          // Redirect to the page the user was trying to access, or dashboard
-          const savedRedirect = localStorage.getItem('auth_redirect');
-          const destination =
-            savedRedirect && savedRedirect.startsWith('/') && !savedRedirect.startsWith('//')
-              ? savedRedirect
-              : '/dashboard';
-          localStorage.removeItem('auth_redirect');
-          window.location.replace(destination);
+          redirectAfterLogin();
         } else {
           const errorData = await response.json().catch(() => ({}));
           setStatus('error');
@@ -97,7 +109,7 @@ export default function OAuthCallbackPage() {
     };
 
     handleCallback();
-  }, [provider, searchParams, completeLogin]);
+  }, [provider, searchParams, completeLogin, startTwoFactor]);
 
   const providerName = provider.charAt(0).toUpperCase() + provider.slice(1);
 
@@ -110,6 +122,19 @@ export default function OAuthCallbackPage() {
           </Link>
         </div>
 
+        {status === 'two-factor' ? (
+          <TwoFactorVerify
+            onSuccess={() => {
+              setStatus('success');
+              redirectAfterLogin();
+            }}
+            onBack={(message) => {
+              clearTwoFactorPending();
+              setErrorMessage(message || 'Sign-in cancelled.');
+              setStatus('error');
+            }}
+          />
+        ) : (
         <div className="bg-white rounded-2xl shadow-elevated p-8 border border-primary-100 text-center">
           {status === 'loading' && (
             <>
@@ -161,6 +186,7 @@ export default function OAuthCallbackPage() {
             </>
           )}
         </div>
+        )}
       </div>
     </div>
   );

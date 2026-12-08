@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { API_BASE_URL } from '@/lib/auth-tokens';
+import { API_BASE_URL, extractApiError, getValidAccessToken } from '@/lib/auth-tokens';
 import { toast } from 'react-hot-toast';
 import axios from 'axios';
 import TwoFactorSetupModal from '@/components/auth/TwoFactorSetupModal';
@@ -9,6 +9,10 @@ import TwoFactorSetupModal from '@/components/auth/TwoFactorSetupModal';
 export default function TwoFactorSettings() {
   const [isEnabled, setIsEnabled] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  // Accounts created with Google/Facebook/Apple have no password; they
+  // confirm changes with an authenticator code instead.
+  const [hasPassword, setHasPassword] = useState(true);
   const [showSetupModal, setShowSetupModal] = useState(false);
   const [showDisableConfirm, setShowDisableConfirm] = useState(false);
   const [password, setPassword] = useState('');
@@ -20,7 +24,7 @@ export default function TwoFactorSettings() {
 
   const fetchStatus = async () => {
     try {
-      const token = localStorage.getItem('access_token');
+      const token = await getValidAccessToken();
       const response = await axios.get(
         `${API_BASE_URL}/2fa/status/`,
         {
@@ -30,6 +34,7 @@ export default function TwoFactorSettings() {
         }
       );
       setIsEnabled(response.data.two_factor_enabled);
+      setHasPassword(response.data.has_password !== false);
     } catch (error) {
       console.error('Failed to fetch 2FA status', error);
     } finally {
@@ -37,14 +42,33 @@ export default function TwoFactorSettings() {
     }
   };
 
+  // What we send to confirm a sensitive change.
+  const confirmation = hasPassword ? { password } : { token: password.replace(/\D/g, '') };
+  const confirmLabel = hasPassword ? 'your password' : 'a code from your authenticator app';
+  const confirmInput = (
+    <input
+      type={hasPassword ? 'password' : 'text'}
+      inputMode={hasPassword ? undefined : 'numeric'}
+      autoComplete={hasPassword ? 'current-password' : 'one-time-code'}
+      maxLength={hasPassword ? undefined : 6}
+      value={password}
+      onChange={(e) => setPassword(hasPassword ? e.target.value : e.target.value.replace(/\D/g, '').slice(0, 6))}
+      placeholder={hasPassword ? 'Password' : '6-digit code'}
+      aria-label={hasPassword ? 'Password' : 'Authenticator code'}
+      className="w-full rounded-md border border-primary-300 px-3 py-2 mb-4"
+      autoFocus
+      required
+    />
+  );
+
   const handleDisable2FA = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsLoading(true);
+    setIsSubmitting(true);
     try {
-      const token = localStorage.getItem('access_token');
+      const token = await getValidAccessToken();
       await axios.post(
         `${API_BASE_URL}/2fa/disable/`,
-        { password },
+        confirmation,
         {
           headers: {
             Authorization: `Bearer ${token}`,
@@ -56,20 +80,20 @@ export default function TwoFactorSettings() {
       setPassword('');
       toast.success('2FA disabled successfully');
     } catch (error: any) {
-      toast.error(error.response?.data?.error || 'Failed to disable 2FA');
+      toast.error(extractApiError(error.response?.data, 'Failed to disable 2FA').message);
     } finally {
-      setIsLoading(false);
+      setIsSubmitting(false);
     }
   };
 
   const handleRegenerateBackupCodes = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsLoading(true);
+    setIsSubmitting(true);
     try {
-      const token = localStorage.getItem('access_token');
+      const token = await getValidAccessToken();
       const response = await axios.post(
         `${API_BASE_URL}/2fa/backup-codes/regenerate/`,
-        { password },
+        confirmation,
         {
           headers: {
             Authorization: `Bearer ${token}`,
@@ -91,9 +115,9 @@ export default function TwoFactorSettings() {
       setPassword('');
       toast.success('Backup codes regenerated successfully');
     } catch (error: any) {
-      toast.error(error.response?.data?.error || 'Failed to regenerate backup codes');
+      toast.error(extractApiError(error.response?.data, 'Failed to regenerate backup codes').message);
     } finally {
-      setIsLoading(false);
+      setIsSubmitting(false);
     }
   };
 
@@ -112,7 +136,7 @@ export default function TwoFactorSettings() {
             <div className="mt-2 max-w-xl text-sm text-primary-400">
               <p>
                 Add an extra layer of security to your account. When enabled, you'll need to enter a code
-                from your authenticator app in addition to your password.
+                from your authenticator app each time you sign in, including with Google, Facebook or Apple.
               </p>
             </div>
             <div className="mt-3">
@@ -176,17 +200,10 @@ export default function TwoFactorSettings() {
                 Disable Two-Factor Authentication
               </h3>
               <p className="text-sm text-primary-400 mb-4">
-                Enter your password to confirm disabling 2FA
+                Enter {confirmLabel} to confirm turning off 2FA.
               </p>
               <form onSubmit={handleDisable2FA}>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Password"
-                  className="w-full rounded-md border border-primary-300 px-3 py-2 mb-4"
-                  required
-                />
+                {confirmInput}
                 <div className="flex gap-3">
                   <button
                     type="button"
@@ -200,10 +217,10 @@ export default function TwoFactorSettings() {
                   </button>
                   <button
                     type="submit"
-                    disabled={isLoading}
+                    disabled={isSubmitting}
                     className="flex-1 rounded-md bg-red-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-500 disabled:opacity-50"
                   >
-                    {isLoading ? 'Disabling...' : 'Disable 2FA'}
+                    {isSubmitting ? 'Disabling...' : 'Disable 2FA'}
                   </button>
                 </div>
               </form>
@@ -222,17 +239,10 @@ export default function TwoFactorSettings() {
                 Regenerate Backup Codes
               </h3>
               <p className="text-sm text-primary-400 mb-4">
-                This will invalidate your old backup codes. Enter your password to confirm.
+                This will invalidate your old backup codes. Enter {confirmLabel} to confirm.
               </p>
               <form onSubmit={handleRegenerateBackupCodes}>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Password"
-                  className="w-full rounded-md border border-primary-300 px-3 py-2 mb-4"
-                  required
-                />
+                {confirmInput}
                 <div className="flex gap-3">
                   <button
                     type="button"
@@ -246,10 +256,10 @@ export default function TwoFactorSettings() {
                   </button>
                   <button
                     type="submit"
-                    disabled={isLoading}
+                    disabled={isSubmitting}
                     className="flex-1 rounded-md bg-orange-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-orange-500 disabled:opacity-50"
                   >
-                    {isLoading ? 'Regenerating...' : 'Regenerate'}
+                    {isSubmitting ? 'Regenerating...' : 'Regenerate'}
                   </button>
                 </div>
               </form>

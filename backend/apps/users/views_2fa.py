@@ -9,6 +9,7 @@ from django.contrib.auth import authenticate, get_user_model
 from drf_spectacular.utils import extend_schema, OpenApiResponse
 
 from .two_factor import TwoFactorService
+from .two_factor_challenge import resolve_challenge
 from .serializers import issue_token_pair, UserProfileSerializer
 from .throttles import LoginRateThrottle, AnonLoginRateThrottle
 from .serializers_2fa import (
@@ -23,6 +24,24 @@ from .serializers_2fa import (
 )
 
 User = get_user_model()
+
+
+def _confirm_identity(user, data):
+    """
+    Return an error Response if the user did not confirm a sensitive change,
+    else None. Password accounts confirm with their password; social-only
+    accounts (no usable password) confirm with an authenticator code.
+    """
+    if user.has_usable_password():
+        if not user.check_password(data.get('password') or ''):
+            return Response({'error': 'Incorrect password'}, status=status.HTTP_400_BAD_REQUEST)
+        return None
+    if not TwoFactorService.verify_token(user.two_factor_secret, data.get('token') or ''):
+        return Response(
+            {'error': 'Enter a current code from your authenticator app to confirm.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    return None
 
 
 @extend_schema(
@@ -110,15 +129,13 @@ def disable_2fa(request):
     serializer.is_valid(raise_exception=True)
     
     user = request.user
-    password = serializer.validated_data['password']
-    
-    # Verify password
-    if not user.check_password(password):
-        return Response(
-            {'error': 'Invalid password'},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-    
+    if not user.two_factor_enabled:
+        return Response({'error': '2FA is not enabled'}, status=status.HTTP_400_BAD_REQUEST)
+
+    error = _confirm_identity(user, serializer.validated_data)
+    if error:
+        return error
+
     TwoFactorService.disable_2fa(user)
     
     return Response({
@@ -202,20 +219,15 @@ def regenerate_backup_codes(request):
     serializer.is_valid(raise_exception=True)
     
     user = request.user
-    password = serializer.validated_data['password']
-    
-    # Verify password
-    if not user.check_password(password):
-        return Response(
-            {'error': 'Invalid password'},
-            status=status.HTTP_400_BAD_REQUEST
-        )
-    
     if not user.two_factor_enabled:
         return Response(
             {'error': '2FA is not enabled'},
             status=status.HTTP_400_BAD_REQUEST
         )
+
+    error = _confirm_identity(user, serializer.validated_data)
+    if error:
+        return error
     
     backup_codes = TwoFactorService.regenerate_backup_codes(user)
     
@@ -228,7 +240,7 @@ def regenerate_backup_codes(request):
 @extend_schema(
     tags=['Auth'],
     summary='Login with 2FA',
-    description='Login with email/password and optional 2FA token',
+    description='Finish sign-in for a 2FA account: send the `challenge` from password or social login (or email + password) with a 6-digit `token` or a `backup_code`.',
     request=LoginWith2FASerializer,
     responses={
         200: OpenApiResponse(description='Login successful'),
@@ -245,19 +257,29 @@ def login_with_2fa(request):
     """
     serializer = LoginWith2FASerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
-    
-    email = serializer.validated_data['email']
-    password = serializer.validated_data['password']
+
+    challenge = serializer.validated_data.get('challenge')
     token = serializer.validated_data.get('token')
-    backup_code = serializer.validated_data.get('backup_code')
-    
-    # Authenticate user (case-insensitive email, generic error message)
-    user = User.objects.filter(email__iexact=email.strip()).first()
-    if user is None or not user.check_password(password) or not user.is_active:
-        return Response(
-            {'error': 'Incorrect email or password.'},
-            status=status.HTTP_401_UNAUTHORIZED
-        )
+    backup_code = (serializer.validated_data.get('backup_code') or '').strip()
+
+    if challenge:
+        # Second step after password or Google/Facebook/Apple sign-in.
+        user = resolve_challenge(challenge)
+        if user is None:
+            return Response(
+                {'error': 'Your sign-in session has expired. Please sign in again.', 'challenge_expired': True},
+                status=status.HTTP_401_UNAUTHORIZED
+            )
+    else:
+        email = serializer.validated_data['email']
+        password = serializer.validated_data['password']
+        # Authenticate user (case-insensitive email, generic error message)
+        user = User.objects.filter(email__iexact=email.strip()).first()
+        if user is None or not user.check_password(password) or not user.is_active:
+            return Response(
+                {'error': 'Incorrect email or password.'},
+                status=status.HTTP_401_UNAUTHORIZED
+            )
 
     # Check if 2FA is enabled
     if user.two_factor_enabled:

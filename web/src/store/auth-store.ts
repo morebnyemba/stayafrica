@@ -55,6 +55,8 @@ export class AuthError extends Error {
   fieldErrors: Record<string, string>;
   status?: number;
   twoFactorRequired?: boolean;
+  /** The 2FA sign-in step timed out; the user must sign in again. */
+  challengeExpired?: boolean;
   constructor(message: string, fieldErrors: Record<string, string> = {}, status?: number) {
     super(message);
     this.fieldErrors = fieldErrors;
@@ -96,10 +98,11 @@ async function postJson(path: string, body: unknown, token?: string | null) {
   }
 }
 
-interface TwoFactorPending {
-  two_factor_required: true;
+/** Second sign-in step for 2FA accounts (password or social sign-in). */
+export interface TwoFactorPending {
   email: string;
-  password: string;
+  /** Short-lived signed ticket from the server; we never keep the password. */
+  challenge: string;
 }
 
 export interface RegisterPayload {
@@ -123,8 +126,10 @@ interface AuthState {
   /** Store tokens + user from any successful auth response (login, 2FA, social). */
   completeLogin: (data: { access: string; refresh: string; user?: User }) => Promise<User | null>;
   login: (email: string, password: string) => Promise<User>;
-  loginWith2FA: (email: string, password: string, token: string) => Promise<User | null>;
-  loginWithBackupCode: (email: string, password: string, backupCode: string) => Promise<User | null>;
+  /** Begin the 2FA step from a `{two_factor_required, email, challenge}` response. */
+  startTwoFactor: (data: { email?: string; challenge?: string }) => void;
+  loginWith2FA: (code: string) => Promise<User | null>;
+  loginWithBackupCode: (backupCode: string) => Promise<User | null>;
   clearTwoFactorPending: () => void;
   register: (userData: RegisterPayload) => Promise<User | null>;
   logout: () => void;
@@ -136,6 +141,23 @@ interface AuthState {
 }
 
 let initPromise: Promise<void> | null = null;
+
+async function finishTwoFactor(
+  proof: { token?: string; backup_code?: string },
+  fallback: string,
+): Promise<User | null> {
+  const { twoFactorPending, completeLogin } = useAuthStore.getState();
+  if (!twoFactorPending) throw new AuthError('Your sign-in session has expired. Please sign in again.');
+  const response = await postJson('/auth/login/2fa/', { challenge: twoFactorPending.challenge, ...proof });
+  if (!response.ok) {
+    const data = response.status === 401 ? await readJson(response.clone()) : {};
+    const err = await toAuthError(response, fallback);
+    // The challenge lasts 5 minutes; after that the user must sign in again.
+    err.challengeExpired = !!(data?.challenge_expired || data?.error?.detail?.challenge_expired);
+    throw err;
+  }
+  return completeLogin(await readJson(response));
+}
 
 export const useAuthStore = create<AuthState>()(
   persist(
@@ -225,7 +247,7 @@ export const useAuthStore = create<AuthState>()(
 
         const data = await readJson(response);
         if (data.two_factor_required) {
-          set({ twoFactorPending: { two_factor_required: true, email: email.trim(), password } });
+          get().startTwoFactor({ email: data.email || email.trim(), challenge: data.challenge });
           const err = new AuthError('2FA_REQUIRED');
           err.twoFactorRequired = true;
           throw err;
@@ -235,17 +257,15 @@ export const useAuthStore = create<AuthState>()(
         return user;
       },
 
-      loginWith2FA: async (email, password, token) => {
-        const response = await postJson('/auth/login/2fa/', { email, password, token });
-        if (!response.ok) throw await toAuthError(response, 'That code didn’t work. Please try again.');
-        return get().completeLogin(await readJson(response));
+      startTwoFactor: ({ email, challenge }) => {
+        if (!challenge) throw new AuthError('Please sign in again.');
+        set({ twoFactorPending: { email: email || '', challenge } });
       },
 
-      loginWithBackupCode: async (email, password, backupCode) => {
-        const response = await postJson('/auth/login/2fa/', { email, password, backup_code: backupCode });
-        if (!response.ok) throw await toAuthError(response, 'That backup code didn’t work.');
-        return get().completeLogin(await readJson(response));
-      },
+      loginWith2FA: async (code) => finishTwoFactor({ token: code }, 'That code didn’t work. Please try again.'),
+
+      loginWithBackupCode: async (backupCode) =>
+        finishTwoFactor({ backup_code: backupCode }, 'That backup code didn’t work.'),
 
       register: async (userData) => {
         const response = await postJson('/users/register/', userData);

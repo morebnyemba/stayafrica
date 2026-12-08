@@ -21,9 +21,13 @@ export interface ProviderConfig {
 }
 
 export interface SocialAuthResult {
-  access: string;
-  refresh: string;
-  user: any;
+  access?: string;
+  refresh?: string;
+  user?: any;
+  /** Account has 2FA: no tokens yet; finish with the challenge and a code. */
+  two_factor_required?: boolean;
+  email?: string;
+  challenge?: string;
 }
 
 // ── Discovery documents ─────────────────────────────────────────────
@@ -220,8 +224,13 @@ class SocialAuthService {
       { code, redirect_uri: redirectUri, ...(role && { role }) },
     );
 
-    const { access, refresh, user } = response.data;
+    const data = response.data || {};
+    if (data.two_factor_required) {
+      // Don't sign in yet: the caller asks for the authenticator code.
+      return { two_factor_required: true, email: data.email, challenge: data.challenge };
+    }
 
+    const { access, refresh, user } = data;
     if (access && refresh) {
       await apiClient.saveTokens(access, refresh);
     }
