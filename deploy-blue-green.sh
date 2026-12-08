@@ -43,14 +43,16 @@ validate_env() {
     fi
 }
 
+# The live colour is whatever nginx is routing to. Prints blue, green, or
+# "base" when nginx still points at the plain docker-compose services.
 get_active_color() {
-    if docker ps --format '{{.Names}}' | grep -q 'stayafrica_backend_blue'; then
-        if curl -sf "http://localhost:${BLUE_PORT}/api/health/" > /dev/null 2>&1; then
-            echo "blue"
-            return
-        fi
+    if grep -q 'stayafrica_backend_blue' "${NGINX_CONF}" 2>/dev/null; then
+        echo "blue"
+    elif grep -q 'stayafrica_backend_green' "${NGINX_CONF}" 2>/dev/null; then
+        echo "green"
+    else
+        echo "base"
     fi
-    echo "green"
 }
 
 get_inactive_color() {
@@ -92,6 +94,16 @@ deploy() {
     # Build new version
     log "Building ${target} containers..."
     docker compose -f ${COMPOSE_FILE} build backend frontend
+
+    # Leftovers of the target colour (an old rollback copy or a failed
+    # attempt) are not serving traffic: nginx points elsewhere. Remove them so
+    # the names are free.
+    for c in "stayafrica_backend_${target}" "stayafrica_frontend_${target}"; do
+        if docker ps -a --format '{{.Names}}' | grep -qx "${c}"; then
+            log "Removing old ${c} container..."
+            docker rm -f "${c}" > /dev/null
+        fi
+    done
 
     # Start new containers on target color
     log "Starting ${target} backend on port ${target_port}..."
@@ -173,8 +185,10 @@ EOF
     fi
 
     # Graceful shutdown of old version
-    log "Gracefully stopping ${active} stack..."
-    docker stop "stayafrica_backend_${active}" "stayafrica_frontend_${active}" 2>/dev/null || true
+    if [ "${active}" != "base" ]; then
+        log "Gracefully stopping ${active} stack..."
+        docker stop "stayafrica_backend_${active}" "stayafrica_frontend_${active}" 2>/dev/null || true
+    fi
 
     # Keep old container for quick rollback (don't remove)
     log "Deployment complete! Active: ${target}"
@@ -192,6 +206,11 @@ rollback() {
     local active=$(get_active_color)
     local target=$(get_inactive_color)
     local target_port=$([[ "${target}" == "blue" ]] && echo ${BLUE_PORT} || echo ${GREEN_PORT})
+
+    if [ "${active}" = "base" ]; then
+        error "Nginx is not routing to a blue/green stack; there is nothing to roll back to."
+        exit 1
+    fi
 
     log "Rolling back from ${active} to ${target}..."
 
