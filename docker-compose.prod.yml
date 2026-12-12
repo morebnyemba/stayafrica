@@ -103,6 +103,9 @@ services:
       - ./backend:/app
       - static_volume:/app/staticfiles
       - media_volume:/app/media
+    extra_hosts:
+      # mailcow runs on this host; send SMTP to it directly (no DNS / Cloudflare hop)
+      - "mail.stayafrica.app:host-gateway"
     restart: unless-stopped
 
   # Celery Worker — high-priority (emails, payments, notifications)
@@ -141,6 +144,9 @@ services:
       - db
       - redis
       - backend
+    extra_hosts:
+      # mailcow runs on this host; send SMTP to it directly (no DNS / Cloudflare hop)
+      - "mail.stayafrica.app:host-gateway"
     restart: unless-stopped
 
   # Celery Worker — analytics & housekeeping (batch processing)
@@ -171,6 +177,9 @@ services:
       - db
       - redis
       - backend
+    extra_hosts:
+      # mailcow runs on this host; send SMTP to it directly (no DNS / Cloudflare hop)
+      - "mail.stayafrica.app:host-gateway"
     restart: unless-stopped
 
   celery-beat:
@@ -207,6 +216,9 @@ services:
       - db
       - redis
       - backend
+    extra_hosts:
+      # mailcow runs on this host; send SMTP to it directly (no DNS / Cloudflare hop)
+      - "mail.stayafrica.app:host-gateway"
     restart: unless-stopped
 
   frontend:
