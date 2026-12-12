@@ -109,15 +109,20 @@ deploy() {
     log "Starting ${target} backend on port ${target_port}..."
     docker compose -f ${COMPOSE_FILE} run -d \
         --name "stayafrica_backend_${target}" \
-        -p "${target_port}:8000" \
+        -p "127.0.0.1:${target_port}:8000" \
         -e "DEPLOYMENT_COLOR=${target}" \
         backend
 
     log "Starting ${target} frontend on port ${target_fe_port}..."
     docker compose -f ${COMPOSE_FILE} run -d \
         --name "stayafrica_frontend_${target}" \
-        -p "${target_fe_port}:3000" \
+        -p "127.0.0.1:${target_fe_port}:3000" \
         frontend
+
+    # `compose run` ignores the service restart policy; without this the live
+    # colour stays down after a Docker daemon restart or a reboot.
+    docker update --restart unless-stopped \
+        "stayafrica_backend_${target}" "stayafrica_frontend_${target}" > /dev/null
 
     # Wait for health check
     log "Waiting for ${target} to become healthy..."

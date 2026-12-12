@@ -28,7 +28,7 @@ export default function AboutScreen() {
   };
 
   const handleEmail = () => {
-    handleLink('mailto:support@stayafrica.com');
+    handleLink('mailto:support@stayafrica.app');
   };
 
   const handleWebsite = () => {
@@ -173,7 +173,7 @@ export default function AboutScreen() {
           >
             <View className="flex-row items-center flex-1">
               <Ionicons name="mail-outline" size={24} color="#6b7280" />
-              <Text className="text-gray-900 ml-3">support@stayafrica.com</Text>
+              <Text className="text-gray-900 ml-3">support@stayafrica.app</Text>
             </View>
             <Ionicons name="chevron-forward" size={20} color="#9ca3af" />
           </TouchableOpacity>

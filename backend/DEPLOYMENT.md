@@ -339,7 +339,7 @@ EMAIL_PORT=587
 EMAIL_USE_TLS=True
 EMAIL_HOST_USER=your-ses-user
 EMAIL_HOST_PASSWORD=your-ses-password
-DEFAULT_FROM_EMAIL=noreply@stayafrica.com
+DEFAULT_FROM_EMAIL=noreply@stayafrica.app
 
 # JWT
 JWT_EXPIRATION_HOURS=24
@@ -577,4 +577,4 @@ curl -X POST https://api.stayafrica.com/api/v1/auth/login/ \
 
 ## Support
 
-For deployment issues, contact: devops@stayafrica.com
+For deployment issues, contact: devops@stayafrica.app

@@ -17,6 +17,7 @@ app.conf.include = [
     'tasks.image_tasks',
     'tasks.geocoding_tasks',
     'tasks.analytics_tasks',
+    'tasks.booking_expiration_tasks',
 ]
 app.autodiscover_tasks()
 

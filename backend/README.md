@@ -393,4 +393,4 @@ Proprietary - All rights reserved
 
 ## Support
 
-For issues or questions, contact: support@stayafrica.com
+For issues or questions, contact: support@stayafrica.app
