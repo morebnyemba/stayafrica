@@ -36,6 +36,8 @@ dj-rest-auth==5.0.2
 
 # Async Tasks
 celery==5.3.4
+# kombu 5.5+ needs redis-py 6.1+; unpinned it broke task queueing (VersionMismatch)
+kombu==5.3.7
 redis==5.0.1
 django-redis==5.4.0
 hiredis==2.3.2

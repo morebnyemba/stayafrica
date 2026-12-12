@@ -29,6 +29,8 @@ drf-spectacular==0.26.5
 
 # Async Tasks
 celery==5.3.4
+# kombu 5.5+ needs redis-py 6.1+; unpinned it broke task queueing (VersionMismatch)
+kombu==5.3.7
 redis==5.0.1
 django-redis==5.4.0
 django-celery-beat==2.7.0
