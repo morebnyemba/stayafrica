@@ -4,6 +4,7 @@ from django.contrib.auth.models import AnonymousUser
 from rest_framework_simplejwt.tokens import AccessToken
 from rest_framework_simplejwt.exceptions import TokenError, InvalidToken
 from django.contrib.auth import get_user_model
+from apps.users.authentication import token_version_matches
 
 User = get_user_model()
 
@@ -13,7 +14,7 @@ def get_user_from_token(token):
         access_token = AccessToken(token)
         user_id = access_token['user_id']
         user = User.objects.get(id=user_id)
-        if not user.is_active:
+        if not user.is_active or not token_version_matches(access_token, user):
             return AnonymousUser()
         return user
     except (TokenError, InvalidToken, User.DoesNotExist, KeyError):
