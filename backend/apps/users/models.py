@@ -34,6 +34,8 @@ class User(AbstractUser):
     )
     country_of_residence = models.CharField(max_length=100, blank=True, null=True)
     is_verified = models.BooleanField(default=False)
+    # Bumped to revoke every JWT issued to this user (see apps.users.authentication).
+    token_version = models.PositiveIntegerField(default=0, editable=False)
     
     # Two-Factor Authentication fields
     two_factor_enabled = models.BooleanField(default=False)
@@ -75,6 +77,19 @@ class User(AbstractUser):
             
     def save(self, *args, **kwargs):
         self.clean()
+        # token_version is only ever changed by an atomic UPDATE in
+        # revoke_all_sessions(). Leave it out of ordinary full saves so a stale
+        # in-memory instance can't write an old version back and silently
+        # undo a revocation.
+        if (
+            not self._state.adding
+            and kwargs.get('update_fields') is None
+            and not kwargs.get('force_insert')
+        ):
+            kwargs['update_fields'] = [
+                f.name for f in self._meta.concrete_fields
+                if not f.primary_key and f.name != 'token_version'
+            ]
         super().save(*args, **kwargs)
     
     @property

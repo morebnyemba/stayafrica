@@ -276,6 +276,8 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         token['is_verified'] = user.is_verified
         token['is_identity_verified'] = user.is_identity_verified
         token['is_staff'] = user.is_staff
+        from apps.users.authentication import TOKEN_VERSION_CLAIM
+        token[TOKEN_VERSION_CLAIM] = user.token_version or 0
         return token
 
 

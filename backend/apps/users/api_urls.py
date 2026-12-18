@@ -9,6 +9,7 @@ from apps.users.views import (
     UserPropertyInteractionViewSet,
 )
 from apps.users import views_2fa, views_social
+from apps.users.authentication import VersionedTokenRefreshSerializer
 from apps.users.verification_views import (
     IdentityVerificationViewSet,
     VerificationSettingsViewSet
@@ -43,7 +44,11 @@ urlpatterns = [
     # Social Authentication (DB-stored credentials)
     path('auth/social/config/', views_social.social_auth_config, name='social_auth_config'),
     path('auth/social/<str:provider>/login/', views_social.social_login, name='social_login'),
-    path('auth/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
+    path(
+        'auth/refresh/',
+        TokenRefreshView.as_view(serializer_class=VersionedTokenRefreshSerializer),
+        name='token_refresh',
+    ),
     path(
         'auth/password-reset/',
         UserViewSet.as_view(

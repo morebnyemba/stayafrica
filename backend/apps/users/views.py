@@ -20,6 +20,7 @@ from utils.decorators import api_ratelimit, log_action
 from utils.helpers import sanitize_input
 from services.audit_logger import AuditLoggerService
 from apps.users import email_tokens
+from apps.users.authentication import revoke_all_sessions
 import logging
 import threading
 
@@ -245,8 +246,15 @@ class UserViewSet(viewsets.ModelViewSet):
             )
         
         logger.info(f"Password changed for user {user.id}")
+        # Sign out every other device, then hand this one a fresh session.
+        revoke_all_sessions(user)
+        token_pair = issue_token_pair(user)
         dispatch_auth_email('password_changed_email', user.id, method='change')
-        return Response({'status': 'password changed successfully'})
+        return Response({
+            'status': 'password changed successfully',
+            'access': token_pair['access'],
+            'refresh': token_pair['refresh'],
+        })
     
     @action(detail=False, methods=['post'], permission_classes=[AllowAny])
     @log_action('register_user')
@@ -409,6 +417,8 @@ class UserViewSet(viewsets.ModelViewSet):
             )
             dispatch_auth_email('password_changed_email', user.id, method='reset')
 
+        # Whoever knew the old password may hold live tokens: revoke them all.
+        revoke_all_sessions(user)
         logger.info("Password reset completed for user %s", user.id)
         return Response({'status': 'Password has been reset successfully'})
 
@@ -532,6 +542,20 @@ class UserViewSet(viewsets.ModelViewSet):
 
         _mark_verified(user)
         return _verified_response(user)
+
+    @action(detail=False, methods=['post'], permission_classes=[IsAuthenticated])
+    def logout_all(self, request):
+        """Sign out of every device, including this one."""
+        revoke_all_sessions(request.user)
+        AuditLoggerService.log_action(
+            user=request.user,
+            action='logout_all',
+            model=User,
+            object_id=request.user.id,
+            changes={'action': 'all_sessions_revoked'},
+        )
+        logger.info("All sessions revoked for user %s", request.user.id)
+        return Response({'status': 'Signed out of all devices'})
 
     @action(detail=False, methods=['post'], permission_classes=[IsAuthenticated])
     def refresh_session(self, request):

@@ -122,10 +122,15 @@ export default function ChangePasswordScreen() {
     setIsLoading(true);
     
     try {
-      await apiClient.post('/users/change_password/', {
+      const response = await apiClient.post('/users/change_password/', {
         old_password: formData.old_password,
         new_password: formData.new_password,
       });
+      // Other devices are signed out; keep this one signed in with the new pair.
+      const { access, refresh } = response.data || {};
+      if (typeof access === 'string' && typeof refresh === 'string') {
+        await apiClient.saveTokens(access, refresh);
+      }
 
       openDialog('Success', 'Password changed successfully!', {
         label: 'OK',
