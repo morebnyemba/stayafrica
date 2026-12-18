@@ -1,162 +1,115 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}StayAfrica{% endblock %}</title>
-    <style>
-        /* Reset */
-        body, table, td, p, a, li, blockquote {
-            -webkit-text-size-adjust: 100%;
-            -ms-text-size-adjust: 100%;
-        }
-        body {
-            margin: 0;
-            padding: 0;
-            width: 100%;
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-            line-height: 1.6;
-            color: #333333;
-            background-color: #f4f4f4;
-        }
-        .email-container {
-            max-width: 600px;
-            margin: 0 auto;
-            background-color: #ffffff;
-            border-radius: 8px;
-            overflow: hidden;
-            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-        }
-        .header {
-            background-color: #3A5C50;
-            padding: 30px 40px;
-            text-align: center;
-        }
-        .header img {
-            max-width: 150px;
-            height: auto;
-        }
-        .header h1 {
-            color: #ffffff;
-            margin: 15px 0 0 0;
-            font-size: 24px;
-            font-weight: 600;
-        }
-        .content {
-            padding: 40px;
-        }
-        .content h2 {
-            color: #3A5C50;
-            margin-top: 0;
-            font-size: 22px;
-        }
-        .content p {
-            margin: 15px 0;
-            color: #555555;
-        }
-        .button {
-            display: inline-block;
-            padding: 14px 32px;
-            background-color: #D9B168;
-            color: #ffffff !important;
-            text-decoration: none;
-            border-radius: 6px;
-            font-weight: 600;
-            margin: 20px 0;
-        }
-        .button:hover {
-            background-color: #c9a158;
-        }
-        .button-secondary {
-            background-color: #3A5C50;
-        }
-        .info-box {
-            background-color: #f8f9fa;
-            border-left: 4px solid #3A5C50;
-            padding: 15px 20px;
-            margin: 20px 0;
-            border-radius: 0 4px 4px 0;
-        }
-        .info-box p {
-            margin: 5px 0;
-        }
-        .footer {
-            background-color: #2d4a40;
-            color: #ffffff;
-            padding: 30px 40px;
-            text-align: center;
-            font-size: 13px;
-        }
-        .footer a {
-            color: #D9B168;
-            text-decoration: none;
-        }
-        .footer p {
-            color: #cccccc;
-            margin: 10px 0;
-        }
-        .social-links {
-            margin: 20px 0;
-        }
-        .social-links a {
-            display: inline-block;
-            margin: 0 8px;
-        }
-        .divider {
-            height: 1px;
-            background-color: #eeeeee;
-            margin: 25px 0;
-        }
-        .text-muted {
-            color: #888888;
-            font-size: 13px;
-        }
-        .text-center {
-            text-align: center;
-        }
-        @media only screen and (max-width: 600px) {
-            .email-container {
-                width: 100% !important;
-                border-radius: 0;
-            }
-            .content, .header, .footer {
-                padding: 25px 20px !important;
-            }
-        }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="format-detection" content="telephone=no, date=no, address=no, email=no, url=no">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>{% block title %}StayAfrica{% endblock %}</title>
+<!--[if mso]>
+<noscript><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript>
+<style>table,td,div,h1,h2,p,a{font-family:Arial,Helvetica,sans-serif !important;}</style>
+<![endif]-->
+<style>
+  :root { color-scheme: light dark; supported-color-schemes: light dark; }
+  body { margin:0 !important; padding:0 !important; width:100% !important; -webkit-text-size-adjust:100%; -ms-text-size-adjust:100%; }
+  table, td { mso-table-lspace:0pt; mso-table-rspace:0pt; border-collapse:collapse; }
+  img { -ms-interpolation-mode:bicubic; border:0; outline:none; text-decoration:none; }
+  a { color:#3a5c50; }
+  a[x-apple-data-detectors] { color:inherit !important; text-decoration:none !important; }
+  .btn:hover { background-color:#c49c4f !important; border-radius:10px; }
+  .btn-dark:hover { background-color:#2d4a40 !important; }
+  @media only screen and (max-width:620px) {
+    .container { width:100% !important; }
+    .px { padding-left:24px !important; padding-right:24px !important; }
+    .hero-title { font-size:26px !important; line-height:34px !important; }
+    .stack { display:block !important; width:100% !important; text-align:left !important; }
+    .code { font-size:30px !important; letter-spacing:8px !important; }
+  }
+  @media (prefers-color-scheme: dark) {
+    .bg-page { background-color:#0a1a15 !important; }
+    .bg-card { background-color:#122f26 !important; }
+    .bg-soft { background-color:#1d392f !important; }
+    .t-strong { color:#f4f1ea !important; }
+    .t-body { color:#c5d8cf !important; }
+    .t-muted { color:#a2bcaf !important; }
+    .bd { border-color:#2d4a40 !important; }
+    a.lnk, .t-muted a, td a { color:#d9b168 !important; }
+    a.btn { color:#0a1a15 !important; }
+    a.btn-dark { color:#ffffff !important; }
+  }
+</style>
 </head>
-<body>
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
-        <tr>
-            <td style="padding: 20px;">
-                <div class="email-container">
-                    <!-- Header -->
-                    <div class="header">
-                        <h1>🌍 StayAfrica</h1>
-                    </div>
-                    
-                    <!-- Content -->
-                    <div class="content">
-                        {% block content %}{% endblock %}
-                    </div>
-                    
-                    <!-- Footer -->
-                    <div class="footer">
-                        <p>© {{ year }} StayAfrica. All rights reserved.</p>
-                        <p>
-                            <a href="{{ frontend_url }}">Visit Website</a> |
-                            <a href="{{ frontend_url }}/help">Help Center</a> |
-                            <a href="{{ frontend_url }}/privacy">Privacy Policy</a>
-                        </p>
-                        <p class="text-muted" style="margin-top: 20px;">
-                            You're receiving this email because you have an account with StayAfrica.<br>
-                            If you no longer wish to receive these emails, you can 
-                            <a href="{{ frontend_url }}/settings/notifications">update your preferences</a>.
-                        </p>
-                    </div>
-                </div>
+<body class="bg-page" style="margin:0; padding:0; background-color:#f4f1ea;">
+  {# Preheader: the grey preview line shown in the inbox list. #}
+  <div style="display:none; max-height:0; overflow:hidden; mso-hide:all; font-size:1px; line-height:1px; color:#f4f1ea; opacity:0;">
+    {% block preheader %}{% endblock %}&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;
+  </div>
+
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="bg-page" style="background-color:#f4f1ea;">
+    <tr>
+      <td align="center" style="padding:32px 12px;">
+        <!--[if mso]><table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0"><tr><td><![endif]-->
+        <table role="presentation" class="container" width="600" cellspacing="0" cellpadding="0" border="0" style="width:600px; max-width:600px;">
+
+          {# Wordmark #}
+          <tr>
+            <td align="center" style="padding:0 0 24px 0;">
+              <a href="{{ frontend_url }}" style="text-decoration:none;">
+                <span style="font-family:Georgia,'Times New Roman',serif; font-size:22px; letter-spacing:6px; color:#1d392f; font-weight:normal;" class="t-strong">STAY<span style="color:#b48a3c;">AFRICA</span></span>
+              </a>
             </td>
-        </tr>
-    </table>
+          </tr>
+
+          {# Card #}
+          <tr>
+            <td class="bg-card" style="background-color:#ffffff; border-radius:16px; overflow:hidden; box-shadow:0 1px 3px rgba(10,26,21,0.06);">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                {# Gold accent rule #}
+                <tr><td height="4" style="height:4px; line-height:4px; font-size:0; background-color:#d9b168; border-radius:16px 16px 0 0;">&nbsp;</td></tr>
+
+                {# Hero #}
+                <tr>
+                  <td class="px" style="padding:40px 48px 8px 48px;">
+                    {% block hero_badge %}{% endblock %}
+                    <p style="margin:0 0 10px 0; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:12px; line-height:16px; font-weight:700; letter-spacing:1.6px; text-transform:uppercase; color:#b48a3c;">{% block eyebrow %}{% endblock %}</p>
+                    <h1 class="hero-title t-strong" style="margin:0; font-family:Georgia,'Times New Roman',serif; font-size:30px; line-height:38px; font-weight:normal; color:#0a1a15;">{% block heading %}{% endblock %}</h1>
+                  </td>
+                </tr>
+
+                {# Body #}
+                <tr>
+                  <td class="px t-body" style="padding:16px 48px 40px 48px; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:16px; line-height:26px; color:#3d4b46;">
+                    {% block content %}{% endblock %}
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          {# Footer #}
+          <tr>
+            <td class="px" align="center" style="padding:32px 48px 8px 48px; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:13px; line-height:20px; color:#77674b;">
+              <p class="t-muted" style="margin:0 0 12px 0; color:#77674b;">
+                <a href="{{ frontend_url }}/help" style="color:#3a5c50; text-decoration:none; font-weight:600;">Help Centre</a>
+                &nbsp;&middot;&nbsp;
+                <a href="mailto:{{ support_email }}" style="color:#3a5c50; text-decoration:none; font-weight:600;">Contact support</a>
+                &nbsp;&middot;&nbsp;
+                <a href="{{ frontend_url }}/privacy" style="color:#3a5c50; text-decoration:none; font-weight:600;">Privacy</a>
+              </p>
+              <p class="t-muted" style="margin:0 0 6px 0; color:#968665;">
+                {% block footer_note %}You're receiving this because you have a StayAfrica account.{% endblock %}
+              </p>
+              <p class="t-muted" style="margin:0; color:#968665;">&copy; {{ year }} StayAfrica &middot; Authentic stays across Africa</p>
+            </td>
+          </tr>
+        </table>
+        <!--[if mso]></td></tr></table><![endif]-->
+      </td>
+    </tr>
+  </table>
 </body>
 </html>

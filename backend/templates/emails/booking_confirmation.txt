@@ -1,0 +1,21 @@
+{% autoescape off %}Hi {{ guest_name|default:"there" }},
+
+Your booking is confirmed.
+
+{{ property_title }}
+{{ property_location }}
+
+Check-in:   {{ check_in }}
+Check-out:  {{ check_out }}
+Guests:     {{ num_guests }}
+Reference:  {{ booking_ref }}
+Total paid: {{ currency }} {{ total_amount }}
+
+View your booking: {{ booking_url }}
+
+Check-in instructions arrive 24 hours before you do. You can message your host any time from the app.
+
+-- 
+StayAfrica · {{ frontend_url }}
+Help: {{ frontend_url }}/help · {{ support_email }}
+{% endautoescape %}

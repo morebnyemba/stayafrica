@@ -1,0 +1,6 @@
+{# Round icon badge above the heading. Usage: with symbol="&#10003;" tone="gold|green|red" #}
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 20px 0;">
+  <tr>
+    <td align="center" valign="middle" width="52" height="52" style="width:52px; height:52px; border-radius:26px; background-color:{% if tone == 'green' %}#e3ece7{% elif tone == 'red' %}#fbe4e1{% else %}#f8e8c4{% endif %}; font-family:Georgia,serif; font-size:24px; line-height:52px; color:{% if tone == 'green' %}#2d4a40{% elif tone == 'red' %}#9b2c22{% else %}#705a28{% endif %};">{{ symbol|safe }}</td>
+  </tr>
+</table>

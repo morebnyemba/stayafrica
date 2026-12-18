@@ -1,0 +1,18 @@
+{% autoescape off %}
+Hi {{ user_name|default:"there" }},
+
+Welcome to StayAfrica! Confirm your email to finish setting up your account.
+
+Your verification code: {{ verification_code }}
+
+Or open this link:
+{{ verification_url }}
+
+The code and link expire in {{ expiry_hours|default:24 }} hours.
+
+Didn't sign up? You can ignore this email and no account will be activated.
+
+-- 
+StayAfrica · {{ frontend_url }}
+Help: {{ frontend_url }}/help · {{ support_email }}
+{% endautoescape %}

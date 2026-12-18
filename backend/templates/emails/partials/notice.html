@@ -1,0 +1,9 @@
+{# Callout. Usage: with tone="info|warn|danger|success" title="..." body="..." #}
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:24px 0 0 0; border-collapse:separate;">
+  <tr>
+    <td class="bd bg-soft" style="padding:14px 18px; border-radius:10px; border:1px solid {% if tone == 'danger' %}#f3c7c2{% elif tone == 'warn' %}#f3d99c{% elif tone == 'success' %}#c5d8cf{% else %}#e5dfd0{% endif %}; background-color:{% if tone == 'danger' %}#fdf2f1{% elif tone == 'warn' %}#fdf7ec{% elif tone == 'success' %}#f2f5f4{% else %}#fbf7f1{% endif %};">
+      {% if title %}<p class="t-strong" style="margin:0 0 4px 0; font-size:14px; line-height:20px; font-weight:700; color:{% if tone == 'danger' %}#9b2c22{% elif tone == 'warn' %}#705a28{% else %}#1d392f{% endif %};">{{ title }}</p>{% endif %}
+      <p class="t-body" style="margin:0; font-size:14px; line-height:22px; color:#4a5a54;">{{ body }}</p>
+    </td>
+  </tr>
+</table>

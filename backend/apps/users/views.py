@@ -6,8 +6,6 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from apps.users.throttles import LoginRateThrottle, AnonLoginRateThrottle
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
-from django.core import signing
-from django.core.signing import BadSignature, SignatureExpired
 from django.db import transaction
 from apps.users.models import User, UserPreference, UserPropertyInteraction
 from apps.users.serializers import (
@@ -21,19 +19,83 @@ from apps.users.serializers import (
 from utils.decorators import api_ratelimit, log_action
 from utils.helpers import sanitize_input
 from services.audit_logger import AuditLoggerService
-from urllib.parse import urlparse
+from apps.users import email_tokens
 import logging
+import threading
 
 logger = logging.getLogger(__name__)
 
-# Try to import Celery tasks, but gracefully handle if Celery isn't available
-try:
-    from tasks.email_tasks import send_verification_email
-    CELERY_AVAILABLE = True
-except (ImportError, ModuleNotFoundError) as e:
-    logger.warning(f"Celery tasks not available: {e}")
-    CELERY_AVAILABLE = False
-    send_verification_email = None
+
+def dispatch_auth_email(fn_name, *args, **kwargs):
+    """
+    Send a transactional auth email without blocking the request.
+
+    Auth emails are latency-sensitive and must not depend on Celery workers
+    being up, so the default path sends from a short-lived thread after the
+    transaction commits; if SMTP fails there, the Celery task (with retries)
+    takes over. Sending off-request also keeps response times identical for
+    known and unknown emails, closing a timing-based enumeration channel.
+
+    settings.AUTH_EMAIL_DELIVERY: 'thread' (default) | 'celery' | 'sync'.
+    """
+    from django.conf import settings
+    from tasks import email_tasks
+
+    mode = getattr(settings, 'AUTH_EMAIL_DELIVERY', 'thread')
+    sync_fn = getattr(email_tasks, f'deliver_{fn_name}')
+    task = getattr(email_tasks, f'send_{fn_name}', None)
+
+    def _enqueue():
+        if task is None:
+            logger.error("No Celery task for %s", fn_name)
+            return
+        try:
+            task.delay(*args, **kwargs)
+        except Exception as exc:
+            logger.error("Could not queue %s: %s", fn_name, exc)
+
+    def _run():
+        try:
+            sync_fn(*args, **kwargs)
+        except Exception as exc:
+            logger.warning("Inline %s failed (%s); handing off to Celery", fn_name, exc)
+            _enqueue()
+
+    if mode == 'sync':
+        transaction.on_commit(_run)
+    elif mode == 'celery':
+        transaction.on_commit(_enqueue)
+    else:
+        transaction.on_commit(lambda: threading.Thread(target=_run, daemon=True).start())
+
+
+def _mark_verified(user, action='email_verified'):
+    from django.contrib.contenttypes.models import ContentType
+    with transaction.atomic():
+        user.is_verified = True
+        user.save(update_fields=['is_verified'])
+        AuditLoggerService.log_action(
+            user=user,
+            action=action,
+            content_type=ContentType.objects.get_for_model(User),
+            object_id=user.id,
+            changes={'is_verified': True},
+        )
+    logger.info("Email verified for user %s", user.id)
+
+
+def _verified_response(user):
+    """Successful verification; includes fresh tokens so JWT claims carry is_verified."""
+    token_pair = issue_token_pair(user)
+    return Response({
+        'status': 'Email verified successfully',
+        'message': 'Your email has been verified.',
+        'access': token_pair['access'],
+        'refresh': token_pair['refresh'],
+    })
+
+
+INVALID_CODE_ERROR = 'That code is invalid or has expired. Request a new one and try again.'
 
 class CustomTokenObtainPairView(TokenObtainPairView):
     serializer_class = CustomTokenObtainPairSerializer
@@ -81,7 +143,10 @@ class UserViewSet(viewsets.ModelViewSet):
         return super().get_permissions()
 
     def get_throttles(self):
-        if self.action in ('register', 'request_password_reset', 'confirm_password_reset', 'verify_email'):
+        if self.action in (
+            'register', 'request_password_reset', 'confirm_password_reset',
+            'verify_email', 'resend_verification', 'verify_account',
+        ):
             return [AnonLoginRateThrottle()]
         return super().get_throttles()
 
@@ -180,6 +245,7 @@ class UserViewSet(viewsets.ModelViewSet):
             )
         
         logger.info(f"Password changed for user {user.id}")
+        dispatch_auth_email('password_changed_email', user.id, method='change')
         return Response({'status': 'password changed successfully'})
     
     @action(detail=False, methods=['post'], permission_classes=[AllowAny])
@@ -222,17 +288,14 @@ class UserViewSet(viewsets.ModelViewSet):
             with transaction.atomic():
                 user = serializer.save()
                 
-                # Queue the verification email only once the user row is
-                # committed, so the worker can always find it.
-                if CELERY_AVAILABLE and send_verification_email:
-                    def _queue_verification(user_id=user.id):
-                        try:
-                            send_verification_email.delay(user_id)
-                        except Exception as e:
-                            logger.warning(f"Could not queue verification email: {e}")
-                    transaction.on_commit(_queue_verification)
-                else:
-                    logger.info("Celery not available, skipping verification email")
+                # Sent only once the user row is committed.
+                if not user.is_verified:
+                    email_tokens.acquire_resend_slot(user)
+                    dispatch_auth_email(
+                        'verification_email',
+                        user.id,
+                        frontend_url=email_tokens.trusted_frontend_url(request),
+                    )
                 
                 # Log the action
                 from django.contrib.contenttypes.models import ContentType
@@ -276,77 +339,32 @@ class UserViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'], permission_classes=[AllowAny])
     def request_password_reset(self, request):
         """
-        Request password reset email.
-        Always returns a generic success response to prevent email enumeration.
+        Request a password reset email.
+        Always returns the same response (and does no slow work inline) so the
+        endpoint cannot be used to discover which emails have accounts.
         """
-        email = request.data.get('email', '').lower().strip()
-        
+        email = str(request.data.get('email', '')).lower().strip()
         if not email:
-            return Response(
-                {'error': 'Email is required'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
-        try:
-            user = User.objects.get(email__iexact=email, is_active=True)
+            return Response({'error': 'Email is required'}, status=status.HTTP_400_BAD_REQUEST)
 
-            # Generate reset token
-            from utils.helpers import generate_verification_token
-            reset_token = generate_verification_token()
-            
-            # Store reset token in Redis with 1-hour expiry
-            from django.core.cache import cache
-            cache_key = f'reset_token_{reset_token}'
-            cache.set(cache_key, user.id, timeout=3600)
-            cached_user_id = cache.get(cache_key)
-
-            # Signed token fallback: survives cross-instance cache inconsistencies.
-            signed_reset_token = signing.dumps(
-                {
-                    't': reset_token,
-                    'u': user.id,
-                    'ph': user.password,
-                },
-                salt='password-reset',
+        user = User.objects.filter(email__iexact=email, is_active=True).first()
+        if user:
+            dispatch_auth_email(
+                'password_reset_email',
+                user.id,
+                email_tokens.make_password_reset_token(user),
+                frontend_url=email_tokens.trusted_frontend_url(request),
             )
+            logger.info("Password reset requested for user %s", user.id)
+        else:
+            logger.info("Password reset requested for unknown email")
 
-            # Prefer the request origin so reset links stay in the same environment
-            # (dev/staging/prod) that generated the token.
-            frontend_url = None
-            origin = request.headers.get('Origin')
-            referer = request.headers.get('Referer')
-            if origin:
-                frontend_url = origin.rstrip('/')
-            elif referer:
-                parsed = urlparse(referer)
-                if parsed.scheme and parsed.netloc:
-                    frontend_url = f"{parsed.scheme}://{parsed.netloc}"
-            
-            from tasks.email_tasks import send_password_reset_email
-            # Send password reset inline so it works even when Celery workers are offline.
-            send_password_reset_email(user.id, signed_reset_token, frontend_url=frontend_url)
-            
-            logger.info(
-                "Password reset requested for %s; token stored=%s; cache_key=%s; frontend_url=%s; signed_token_issued=%s",
-                email,
-                cached_user_id == user.id,
-                cache_key,
-                frontend_url,
-                True,
-            )
-        except User.DoesNotExist:
-            # Don't reveal if email exists or not (security best practice)
-            logger.warning(f"Password reset requested for non-existent email: {email}")
-        
-        # Always return success to prevent email enumeration
-        return Response({
-            'status': 'If the email exists, a password reset link has been sent'
-        })
+        return Response({'status': 'If the email exists, a password reset link has been sent'})
 
     @action(detail=False, methods=['post'], permission_classes=[AllowAny])
     def confirm_password_reset(self, request):
-        """Confirm password reset using a one-time token from email."""
-        token = request.data.get('token', '').strip()
+        """Confirm password reset using the single-use token from the email."""
+        token = str(request.data.get('token', '')).strip()
         new_password = request.data.get('new_password', '')
         confirm_password = request.data.get('confirm_password', '')
 
@@ -355,87 +373,32 @@ class UserViewSet(viewsets.ModelViewSet):
                 {'error': 'token and new_password are required'},
                 status=status.HTTP_400_BAD_REQUEST
             )
-
         if confirm_password and new_password != confirm_password:
             return Response(
                 {'confirm_password': ['Passwords do not match']},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        from django.core.cache import cache
-        cache_key = f'reset_token_{token}'
-        user_id = cache.get(cache_key)
-        used_signed_fallback = False
-        signed_payload = None
-
-        # Try signed token first to recover from cross-instance cache misses.
-        try:
-            signed_payload = signing.loads(token, salt='password-reset', max_age=3600)
-            signed_raw_token = signed_payload.get('t')
-            if signed_raw_token:
-                signed_cache_key = f'reset_token_{signed_raw_token}'
-                signed_cached_user_id = cache.get(signed_cache_key)
-                if signed_cached_user_id:
-                    user_id = signed_cached_user_id
-                    cache_key = signed_cache_key
-        except (BadSignature, SignatureExpired):
-            signed_payload = None
-
-        logger.info(
-            "Password reset confirmation attempt; cache_hit=%s; cache_key=%s; token_prefix=%s; signed_payload=%s",
-            bool(user_id),
-            cache_key,
-            token[:8],
-            bool(signed_payload),
-        )
-
-        user = None
-        if user_id:
-            try:
-                user = User.objects.get(id=user_id)
-            except User.DoesNotExist:
-                cache.delete(cache_key)
-                return Response(
-                    {'error': 'Invalid password reset request.'},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-        elif signed_payload:
-            # Fallback path: trust signed payload if it still matches current password hash.
-            payload_user_id = signed_payload.get('u')
-            payload_password_hash = signed_payload.get('ph')
-            if payload_user_id and payload_password_hash:
-                try:
-                    user = User.objects.get(id=payload_user_id)
-                    if user.password == payload_password_hash:
-                        used_signed_fallback = True
-                    else:
-                        user = None
-                except User.DoesNotExist:
-                    user = None
-
+        user = email_tokens.resolve_password_reset_token(token)
         if not user:
-            logger.warning(
-                "Password reset token not found or expired; cache_key=%s; token_prefix=%s",
-                cache_key,
-                token[:8],
-            )
             return Response(
-                {'error': 'Password reset link has expired or is invalid.'},
+                {'error': 'This reset link has expired or has already been used. Please request a new one.'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # Validate new password strength against Django password validators.
         try:
             validate_password(new_password, user)
         except ValidationError as e:
-            return Response(
-                {'new_password': list(e.messages)},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+            return Response({'new_password': list(e.messages)}, status=status.HTTP_400_BAD_REQUEST)
 
         with transaction.atomic():
             user.set_password(new_password)
-            user.save(update_fields=['password'])
+            update_fields = ['password']
+            # Following the emailed link proves control of the inbox.
+            if not user.is_verified:
+                user.is_verified = True
+                update_fields.append('is_verified')
+            user.save(update_fields=update_fields)
 
             AuditLoggerService.log_action(
                 user=user,
@@ -444,153 +407,131 @@ class UserViewSet(viewsets.ModelViewSet):
                 object_id=user.id,
                 changes={'action': 'password_reset_completed'}
             )
+            dispatch_auth_email('password_changed_email', user.id, method='reset')
 
-        # Single-use token: remove immediately after successful reset.
-        cache.delete(cache_key)
-        if signed_payload and signed_payload.get('t'):
-            cache.delete(f"reset_token_{signed_payload.get('t')}")
-
-        logger.info(
-            "Password reset completed for user %s; signed_fallback=%s",
-            user.id,
-            used_signed_fallback,
-        )
+        logger.info("Password reset completed for user %s", user.id)
         return Response({'status': 'Password has been reset successfully'})
-    
+
     @action(detail=False, methods=['post'], permission_classes=[AllowAny])
     def verify_email(self, request):
         """
-        Verify user email with token
-        POST body: {"user_hash": "...", "token": "..."}
+        Verify an email address. Accepts either:
+          * {"user_hash": <uidb64>, "token": <token>}  - the link in the email
+          * {"email": ..., "code": "123456"}           - the 6-digit code
         """
-        from django.core.cache import cache
-        
         user_hash = request.data.get('user_hash')
         token = request.data.get('token')
-        
-        if not user_hash or not token:
-            return Response(
-                {'error': 'user_hash and token are required'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
-        # Look up the token in cache
-        cache_key = f'verify_{user_hash}'
-        stored_data = cache.get(cache_key)
-        
-        if not stored_data:
-            return Response(
-                {'error': 'Verification link has expired or is invalid. Please request a new one.'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
-        if stored_data.get('token') != token:
-            return Response(
-                {'error': 'Invalid verification token'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
-        # Get the user
-        user_id = stored_data.get('user_id')
-        try:
-            user = User.objects.get(id=user_id)
-        except User.DoesNotExist:
-            return Response(
-                {'error': 'User not found'},
-                status=status.HTTP_404_NOT_FOUND
-            )
-        
-        if user.is_verified:
-            # Delete the token since it's been used
-            cache.delete(cache_key)
-            return Response({'status': 'Account already verified'})
-        
-        # Mark user as verified
-        with transaction.atomic():
-            user.is_verified = True
-            user.save(update_fields=['is_verified'])
-            
-            from django.contrib.contenttypes.models import ContentType
-            content_type = ContentType.objects.get_for_model(User)
-            AuditLoggerService.log_action(
-                user=user,
-                action='email_verified',
-                content_type=content_type,
-                object_id=user.id,
-                changes={'is_verified': True}
-            )
-        
-        # Delete the verification token
-        cache.delete(cache_key)
-        
-        logger.info(f"Email verified for user {user.id}")
-        return Response({
-            'status': 'Email verified successfully',
-            'message': 'Your email has been verified. You can now log in.'
-        })
+        email = str(request.data.get('email') or '').lower().strip()
+        code = request.data.get('code')
 
-    @action(detail=False, methods=['post'], permission_classes=[IsAuthenticated])
-    def resend_verification(self, request):
-        """Resend verification email to the current user"""
-        user = request.user
-        
-        if user.is_verified:
-            return Response({'status': 'Account already verified'})
-        
-        # Send verification email
-        if CELERY_AVAILABLE and send_verification_email:
-            try:
-                send_verification_email.delay(user.id)
-                logger.info(f"Verification email resent for user {user.id}")
-                return Response({
-                    'status': 'Verification email sent',
-                    'message': 'Please check your email for the verification link.'
-                })
-            except Exception as e:
-                logger.warning(f"Could not queue verification email: {e}")
+        if user_hash and token:
+            user = email_tokens.resolve_email_verification_token(user_hash, token)
+            if user is None:
+                user = self._legacy_verification_user(user_hash, token)
+            if user is None:
+                # A link for an account that is already verified is not an error
+                # worth alarming the user over.
+                pk = email_tokens.decode_uid(user_hash)
+                existing = User.objects.filter(pk=pk).first() if pk and str(pk).isdigit() else None
+                if existing and existing.is_verified:
+                    return Response({'status': 'Account already verified'})
                 return Response(
-                    {'error': 'Failed to send verification email. Please try again later.'},
-                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                    {'error': 'This verification link has expired or is invalid. Please request a new one.'},
+                    status=status.HTTP_400_BAD_REQUEST
                 )
+        elif email and code:
+            user = User.objects.filter(email__iexact=email).first()
+            if user and user.is_verified:
+                return Response({'status': 'Account already verified'})
+            if not user or not email_tokens.check_verification_code(user, code):
+                return Response({'code': [INVALID_CODE_ERROR]}, status=status.HTTP_400_BAD_REQUEST)
         else:
             return Response(
-                {'error': 'Email service is not available'},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE
-            )
-    
-    @action(detail=False, methods=['post'], permission_classes=[IsAuthenticated])
-    def verify_account(self, request):
-        """Verify user account (placeholder for email verification)"""
-        user = request.user
-        token = request.data.get('token')
-        
-        # Verify token from Redis cache
-        from django.core.cache import cache
-        import hashlib
-        user_hash = hashlib.sha256(f"{user.id}{user.email}".encode()).hexdigest()[:16]
-        stored_token = cache.get(f'reset_{user_hash}')
-        
-        if user.is_verified:
-            return Response({'status': 'Account already verified'})
-
-        # A valid, matching token is always required — otherwise any logged-in
-        # user could mark themselves as verified.
-        if not token or not stored_token or token != stored_token:
-            return Response(
-                {'error': 'Invalid or expired verification token'},
+                {'error': 'Provide either user_hash and token, or email and code.'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        cache.delete(f'reset_{user_hash}')
+        if user.is_verified:
+            return Response({'status': 'Account already verified'})
+        _mark_verified(user)
+        return _verified_response(user)
 
-        if not user.is_verified:
-            user.is_verified = True
-            user.save()
-            
-            logger.info(f"Account verified for user {user.id}")
-            return Response({'status': 'Account verified successfully'})
-        
-        return Response({'status': 'Account already verified'})
+    @staticmethod
+    def _legacy_verification_user(user_hash, token):
+        """Accept links issued by the previous cache-based scheme until they expire (24h)."""
+        from django.core.cache import cache
+        stored = cache.get(f'verify_{user_hash}')
+        if not stored or not isinstance(stored, dict):
+            return None
+        from django.utils.crypto import constant_time_compare
+        if not constant_time_compare(str(stored.get('token', '')), str(token)):
+            return None
+        user = User.objects.filter(id=stored.get('user_id')).first()
+        if user and email_tokens.legacy_user_hash(user) == user_hash:
+            cache.delete(f'verify_{user_hash}')
+            return user
+        return None
+
+    @action(detail=False, methods=['post'], permission_classes=[AllowAny])
+    def resend_verification(self, request):
+        """
+        Resend the verification email.
+        Authenticated: sends to the current user. Anonymous: {"email": ...},
+        always answered generically so it cannot be used to probe accounts.
+        """
+        generic = Response({
+            'status': 'Verification email sent',
+            'message': 'If that account needs verifying, a new email is on its way.',
+        })
+        if request.user.is_authenticated:
+            user = request.user
+        else:
+            email = str(request.data.get('email') or '').lower().strip()
+            if not email:
+                return Response({'error': 'Email is required'}, status=status.HTTP_400_BAD_REQUEST)
+            user = User.objects.filter(email__iexact=email, is_active=True).first()
+            if not user:
+                return generic
+
+        if user.is_verified:
+            if request.user.is_authenticated:
+                return Response({'status': 'Account already verified'})
+            return generic
+
+        if not email_tokens.acquire_resend_slot(user):
+            if not request.user.is_authenticated:
+                return generic
+            return Response(
+                {'error': f'Please wait {email_tokens.RESEND_COOLDOWN_SECONDS} seconds before requesting another email.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
+
+        dispatch_auth_email(
+            'verification_email',
+            user.id,
+            frontend_url=email_tokens.trusted_frontend_url(request),
+        )
+        logger.info("Verification email resent for user %s", user.id)
+        if request.user.is_authenticated:
+            return Response({
+                'status': 'Verification email sent',
+                'message': 'Please check your email for a new code and verification link.',
+            })
+        return generic
+
+    @action(detail=False, methods=['post'], permission_classes=[IsAuthenticated])
+    def verify_account(self, request):
+        """Verify the signed-in user with the 6-digit code from their email."""
+        user = request.user
+        if user.is_verified:
+            return Response({'status': 'Account already verified'})
+
+        code = request.data.get('code') or request.data.get('token')
+        if not code or not email_tokens.check_verification_code(user, code):
+            return Response({'code': [INVALID_CODE_ERROR]}, status=status.HTTP_400_BAD_REQUEST)
+
+        _mark_verified(user)
+        return _verified_response(user)
 
     @action(detail=False, methods=['post'], permission_classes=[IsAuthenticated])
     def refresh_session(self, request):

@@ -1,0 +1,15 @@
+{# Bulletproof button. Usage: {% include "emails/partials/button.html" with url=x label="Go" %}  optional: variant="dark" #}
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:{{ margin|default:'28px 0' }};">
+  <tr>
+    <td align="center" bgcolor="{% if variant == 'dark' %}#1d392f{% else %}#d9b168{% endif %}" style="border-radius:10px; background-color:{% if variant == 'dark' %}#1d392f{% else %}#d9b168{% endif %};">
+      <!--[if mso]>
+      <v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" href="{{ url }}" style="height:50px; v-text-anchor:middle; width:260px;" arcsize="20%" stroke="f" fillcolor="{% if variant == 'dark' %}#1d392f{% else %}#d9b168{% endif %}">
+        <w:anchorlock/><center style="color:{% if variant == 'dark' %}#ffffff{% else %}#0a1a15{% endif %}; font-family:Arial,sans-serif; font-size:16px; font-weight:bold;">{{ label }}</center>
+      </v:roundrect>
+      <![endif]-->
+      <!--[if !mso]><!-->
+      <a href="{{ url }}" class="btn{% if variant == 'dark' %} btn-dark{% endif %}" target="_blank" style="display:inline-block; padding:15px 34px; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:16px; line-height:20px; font-weight:700; color:{% if variant == 'dark' %}#ffffff{% else %}#0a1a15{% endif %}; text-decoration:none; border-radius:10px;">{{ label }}&nbsp;&rarr;</a>
+      <!--<![endif]-->
+    </td>
+  </tr>
+</table>
