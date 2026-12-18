@@ -1,5 +1,5 @@
 import axios, { AxiosInstance } from 'axios';
-import { API_BASE_URL, clearTokens, getValidAccessToken, refreshAccessToken } from '@/lib/auth-tokens';
+import { API_BASE_URL, clearTokens, getValidAccessToken, refreshAccessToken, setTokens } from '@/lib/auth-tokens';
 
 class ApiClient {
   private client: AxiosInstance;
@@ -314,7 +314,23 @@ class ApiClient {
   }
 
   async changePassword(data: any) {
-    return this.client.post('/users/change_password/', data);
+    const response = await this.client.post('/users/change_password/', data);
+    // Changing the password signs out every other device; the API returns a
+    // fresh pair so this one stays signed in.
+    const { access, refresh } = response.data || {};
+    if (typeof access === 'string' && typeof refresh === 'string') {
+      await setTokens(access, refresh);
+    }
+    return response;
+  }
+
+  /** Sign out of every device, including this one. */
+  async logoutAllDevices() {
+    try {
+      return await this.client.post('/users/logout_all/');
+    } finally {
+      await clearTokens();
+    }
   }
 
   // Wishlist

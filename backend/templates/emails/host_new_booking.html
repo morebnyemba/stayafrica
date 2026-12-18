@@ -1,39 +1,35 @@
 {% extends "emails/base.html" %}
-
-{% block title %}New Booking! - StayAfrica{% endblock %}
-
+{% block title %}New booking · {{ property_title }}{% endblock %}
+{% block preheader %}{{ guest_name }} booked {{ num_nights }} night{{ num_nights|pluralize }} from {{ check_in }}. Payout {{ currency }} {{ host_payout }}.{% endblock %}
+{% block hero_badge %}{% include "emails/partials/badge.html" with symbol="&#9733;" tone="gold" %}{% endblock %}
+{% block eyebrow %}New booking{% endblock %}
+{% block heading %}{{ guest_name }} is coming to stay{% endblock %}
 {% block content %}
-<h2>You Have a New Booking! 🎉</h2>
+<p style="margin:0;">Hi {{ host_name|default:"there" }}, <strong class="t-strong" style="color:#0a1a15;">{{ property_title }}</strong> has a new confirmed booking.</p>
 
-<p>Hi {{ host_name|default:"there" }},</p>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="bg-soft bd" style="margin:24px 0 0 0; background-color:#fbf7f1; border:1px solid #efe9dc; border-radius:12px; border-collapse:separate;">
+  <tr>
+    <td style="padding:6px 22px;">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+        {% include "emails/partials/detail_row.html" with label="Guest" value=guest_name %}
+        {% include "emails/partials/detail_row.html" with label="Check-in" value=check_in %}
+        {% include "emails/partials/detail_row.html" with label="Check-out" value=check_out %}
+        {% include "emails/partials/detail_row.html" with label="Nights" value=num_nights %}
+        {% include "emails/partials/detail_row.html" with label="Guests" value=num_guests %}
+        {% include "emails/partials/detail_row.html" with label="Reference" value=booking_ref %}
+        {% include "emails/partials/detail_row.html" with label="Your payout" prefix=currency value=host_payout strong=True last=True %}
+      </table>
+    </td>
+  </tr>
+</table>
 
-<p>Great news! A guest has booked your property. Here are the booking details:</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0">
+  <tr>
+    <td class="stack" style="padding-right:12px;">{% include "emails/partials/button.html" with url=booking_url label="View booking" margin="28px 0 0 0" %}</td>
+    <td class="stack">{% include "emails/partials/button.html" with url=message_url label="Message guest" variant="dark" margin="28px 0 0 0" %}</td>
+  </tr>
+</table>
 
-<div class="info-box">
-    <p><strong>Booking Reference:</strong> {{ booking_ref }}</p>
-    <p><strong>Property:</strong> {{ property_title }}</p>
-    <p><strong>Guest:</strong> {{ guest_name }} ({{ guest_email }})</p>
-    <p><strong>Check-in:</strong> {{ check_in }}</p>
-    <p><strong>Check-out:</strong> {{ check_out }}</p>
-    <p><strong>Nights:</strong> {{ num_nights }}</p>
-    <p><strong>Guests:</strong> {{ num_guests }}</p>
-    <p><strong>Total Payout:</strong> {{ currency }} {{ host_payout }}</p>
-</div>
-
-<div class="text-center">
-    <a href="{{ booking_url }}" class="button">View Booking</a>
-    <a href="{{ message_url }}" class="button button-secondary">Message Guest</a>
-</div>
-
-<div class="divider"></div>
-
-<h3>Prepare for Your Guest</h3>
-<ul>
-    <li>🏠 Ensure the property is clean and ready</li>
-    <li>🔑 Prepare check-in instructions</li>
-    <li>💬 Reach out to your guest to introduce yourself</li>
-    <li>📋 Review house rules with your guest</li>
-</ul>
-
-<p>Remember, great hospitality leads to great reviews!</p>
+{% include "emails/partials/notice.html" with tone="success" title="Host tip" body="A quick hello and clear check-in instructions in the first few hours are the strongest predictor of a five-star review." %}
 {% endblock %}
+{% block footer_note %}You're receiving this because you host on StayAfrica.{% endblock %}

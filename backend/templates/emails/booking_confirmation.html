@@ -1,41 +1,53 @@
 {% extends "emails/base.html" %}
-
-{% block title %}Booking Confirmed - StayAfrica{% endblock %}
-
+{% block title %}Booking confirmed · {{ booking_ref }}{% endblock %}
+{% block preheader %}{{ property_title }} · {{ check_in }} – {{ check_out }}. Your booking reference is {{ booking_ref }}.{% endblock %}
+{% block hero_badge %}{% include "emails/partials/badge.html" with symbol="&#10003;" tone="green" %}{% endblock %}
+{% block eyebrow %}Booking confirmed{% endblock %}
+{% block heading %}You're going to {{ property_location }}{% endblock %}
 {% block content %}
-<h2>Your Booking is Confirmed! 🎉</h2>
+<p style="margin:0;">Hi {{ guest_name|default:"there" }}, your stay is booked. Here's everything in one place.</p>
 
-<p>Hi {{ guest_name|default:"there" }},</p>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="bg-soft bd" style="margin:24px 0 0 0; background-color:#fbf7f1; border:1px solid #efe9dc; border-radius:12px; border-collapse:separate;">
+  <tr>
+    <td style="padding:20px 22px 4px 22px;">
+      <p class="t-muted" style="margin:0; font-size:12px; line-height:16px; font-weight:700; letter-spacing:1.4px; text-transform:uppercase; color:#968665;">Your stay</p>
+      <p class="t-strong" style="margin:4px 0 0 0; font-family:Georgia,'Times New Roman',serif; font-size:20px; line-height:28px; color:#0a1a15;">{{ property_title }}</p>
+      <p class="t-muted" style="margin:2px 0 0 0; font-size:14px; line-height:20px; color:#77674b;">{{ property_location }}</p>
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:8px 22px 10px 22px;">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+        <tr>
+          <td class="stack" width="50%" style="padding:10px 0; vertical-align:top;">
+            <p class="t-muted" style="margin:0; font-size:12px; line-height:16px; color:#968665;">CHECK-IN</p>
+            <p class="t-strong" style="margin:2px 0 0 0; font-size:16px; line-height:22px; font-weight:700; color:#0a1a15;">{{ check_in }}</p>
+          </td>
+          <td class="stack" width="50%" style="padding:10px 0; vertical-align:top;">
+            <p class="t-muted" style="margin:0; font-size:12px; line-height:16px; color:#968665;">CHECK-OUT</p>
+            <p class="t-strong" style="margin:2px 0 0 0; font-size:16px; line-height:22px; font-weight:700; color:#0a1a15;">{{ check_out }}</p>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:0 22px 8px 22px;">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+        {% include "emails/partials/detail_row.html" with label="Booking reference" value=booking_ref %}
+        {% include "emails/partials/detail_row.html" with label="Guests" value=num_guests %}
+        {% include "emails/partials/detail_row.html" with label="Total paid" prefix=currency value=total_amount strong=True last=True %}
+      </table>
+    </td>
+  </tr>
+</table>
 
-<p>Great news! Your booking has been confirmed. Here are your booking details:</p>
+{% include "emails/partials/button.html" with url=booking_url label="View booking" %}
 
-<div class="info-box">
-    <p><strong>Booking Reference:</strong> {{ booking_ref }}</p>
-    <p><strong>Property:</strong> {{ property_title }}</p>
-    <p><strong>Location:</strong> {{ property_location }}</p>
-    <p><strong>Check-in:</strong> {{ check_in }}</p>
-    <p><strong>Check-out:</strong> {{ check_out }}</p>
-    <p><strong>Guests:</strong> {{ num_guests }}</p>
-    <p><strong>Total:</strong> {{ currency }} {{ total_amount }}</p>
-</div>
-
-<div class="text-center">
-    <a href="{{ booking_url }}" class="button">View Booking Details</a>
-</div>
-
-<div class="divider"></div>
-
-<h3>What's Next?</h3>
-<ul>
-    <li>📍 Check-in instructions will be sent 24 hours before your arrival</li>
-    <li>💬 You can message your host through the app</li>
-    <li>📄 Download or print your booking confirmation</li>
-</ul>
-
-<div class="divider"></div>
-
-<p><strong>Need help?</strong></p>
-<p>If you have any questions about your booking, visit our <a href="{{ frontend_url }}/help">Help Center</a> or contact your host directly through the app.</p>
-
-<p>We hope you have an amazing stay!</p>
+<p class="t-strong" style="margin:8px 0 8px 0; font-size:15px; font-weight:700; color:#0a1a15;">What happens next</p>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+  <tr><td width="28" valign="top" style="padding:4px 0; color:#b48a3c; font-weight:700;">1</td><td class="t-body" style="padding:4px 0; font-size:15px; line-height:22px; color:#3d4b46;">Check-in instructions arrive 24 hours before you do.</td></tr>
+  <tr><td width="28" valign="top" style="padding:4px 0; color:#b48a3c; font-weight:700;">2</td><td class="t-body" style="padding:4px 0; font-size:15px; line-height:22px; color:#3d4b46;">Message your host any time from the app.</td></tr>
+  <tr><td width="28" valign="top" style="padding:4px 0; color:#b48a3c; font-weight:700;">3</td><td class="t-body" style="padding:4px 0; font-size:15px; line-height:22px; color:#3d4b46;">Keep your reference handy: <strong>{{ booking_ref }}</strong>.</td></tr>
+</table>
 {% endblock %}

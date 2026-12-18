@@ -10,7 +10,8 @@ import { NoticeModal } from '@/components/common/notice-modal';
 export default function VerifyEmailPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const email = searchParams.get('email') || '';
+  const emailFromUrl = searchParams.get('email') || '';
+  const [email, setEmail] = useState(emailFromUrl);
 
   const [code, setCode] = useState(['', '', '', '', '', '']);
   const [loading, setLoading] = useState(false);
@@ -142,6 +143,10 @@ export default function VerifyEmailPage() {
       setError('Please enter the complete 6-digit code');
       return;
     }
+    if (!email) {
+      setError('Enter the email address you signed up with.');
+      return;
+    }
 
     setLoading(true);
     try {
@@ -153,13 +158,19 @@ export default function VerifyEmailPage() {
         body: JSON.stringify({ email, code: verificationCode }),
       });
 
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        const data = await response.json();
-        throw new Error(data.detail || data.code?.[0] || 'Invalid verification code');
+        throw new Error(data.code?.[0] || data.error || data.detail || 'Invalid verification code');
+      }
+
+      // The API returns a fresh token pair whose claims carry is_verified.
+      if (typeof data?.access === 'string' && typeof data?.refresh === 'string') {
+        await persistSession(data.access, data.refresh);
+        router.push('/dashboard?verified=true');
+        return;
       }
 
       const accessToken = getAccessToken();
-
       if (accessToken) {
         await refreshVerifiedSession(accessToken);
         router.push('/dashboard?verified=true');
@@ -185,25 +196,25 @@ export default function VerifyEmailPage() {
     setError('');
     try {
       const accessToken = getAccessToken();
-      if (!accessToken) {
-        throw new Error('Please log in first to resend verification email.');
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (accessToken) {
+        headers.Authorization = `Bearer ${accessToken}`;
       }
 
       const response = await fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL}/api/v1/users/resend_verification/`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
+        headers,
+        body: JSON.stringify({ email }),
       });
 
       if (!response.ok) {
-        throw new Error('Failed to resend code');
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || data.detail || 'Failed to resend code');
       }
 
       setCode(['', '', '', '', '', '']);
       inputRefs.current[0]?.focus();
-      setNoticeMessage('Verification code has been resent to your email.');
+      setNoticeMessage("A new code and verification link are on their way. Check your spam folder if it doesn't arrive within a few minutes.");
     } catch (err: any) {
       setError(err.message || 'Failed to resend code. Please try again.');
     } finally {
@@ -234,8 +245,8 @@ export default function VerifyEmailPage() {
           </h1>
 
           <p className="text-primary-500">
-            We've sent a 6-digit verification code to{' '}
-            <span className="font-semibold">{email || 'your email'}</span>. Please enter it below.
+            We've sent a 6-digit code and a verification link to{' '}
+            <span className="font-semibold">{email || 'your email'}</span>. Enter the code below, or tap the link in the email.
           </p>
         </div>
 
@@ -265,6 +276,25 @@ export default function VerifyEmailPage() {
               </button>
             </div>
           </div>
+
+          {!emailFromUrl && (
+            <div>
+              <label htmlFor="verify-email" className="block text-sm font-medium text-primary-700 mb-2">
+                Email address
+              </label>
+              <input
+                id="verify-email"
+                type="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value.trim())}
+                className="block w-full px-4 py-3 border border-primary-300 rounded-xl focus:ring-2 focus:ring-secondary-500 focus:border-transparent bg-sand-50 text-primary-900"
+                placeholder="you@example.com"
+                disabled={loading || resending}
+                required
+              />
+            </div>
+          )}
 
           {/* Code Input */}
           <div>

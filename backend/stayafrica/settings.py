@@ -245,7 +245,7 @@ AUTH_USER_MODEL = 'users.User'
 # DRF Configuration
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'apps.users.authentication.VersionedJWTAuthentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
@@ -553,6 +553,20 @@ FIREBASE_CREDENTIALS_PATH = os.getenv('FIREBASE_CREDENTIALS_PATH', os.path.join(
 
 # Frontend URL for emails
 FRONTEND_URL = os.getenv('FRONTEND_URL', 'https://stayafrica.app')
+
+# Extra origins (comma-separated) that may receive auth links in emails, on top
+# of FRONTEND_URL and CORS_ALLOWED_ORIGINS. Any other request Origin falls back
+# to FRONTEND_URL so reset/verification tokens can't be sent to foreign hosts.
+EMAIL_LINK_ALLOWED_ORIGINS = [o.strip() for o in os.getenv('EMAIL_LINK_ALLOWED_ORIGINS', '').split(',') if o.strip()]
+# Where email images (logo) are loaded from; must be publicly reachable.
+EMAIL_ASSET_URL = os.getenv('EMAIL_ASSET_URL', FRONTEND_URL)
+SUPPORT_EMAIL = os.getenv('SUPPORT_EMAIL', 'support@stayafrica.app')
+# Token lifetimes for auth emails (seconds).
+EMAIL_VERIFICATION_TIMEOUT = int(os.getenv('EMAIL_VERIFICATION_TIMEOUT', str(60 * 60 * 24)))
+PASSWORD_RESET_LINK_TIMEOUT = int(os.getenv('PASSWORD_RESET_LINK_TIMEOUT', str(60 * 60)))
+# How auth emails are sent: 'thread' (default, no Celery dependency),
+# 'celery' (queue only) or 'sync' (inline; used by tests).
+AUTH_EMAIL_DELIVERY = os.getenv('AUTH_EMAIL_DELIVERY', 'thread')
 
 # Site URL used for payment gateway redirect URLs (Stripe checkout, Paynow, etc.)
 # This should be the FRONTEND URL – users are redirected here after payment.

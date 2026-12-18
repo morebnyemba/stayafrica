@@ -1,32 +1,22 @@
 {% extends "emails/base.html" %}
-
-{% block title %}Verification Update - StayAfrica{% endblock %}
-
+{% block title %}Verification update · StayAfrica{% endblock %}
+{% block preheader %}We couldn't verify your identity this time. Here's what to fix before you try again.{% endblock %}
+{% block hero_badge %}{% include "emails/partials/badge.html" with symbol="!" tone="red" %}{% endblock %}
+{% block eyebrow %}Identity verification{% endblock %}
+{% block heading %}We couldn't verify your identity yet{% endblock %}
 {% block content %}
-<h2>Verification Update 📋</h2>
+<p style="margin:0;">Hi {{ user_name|default:"there" }}, we reviewed your documents but couldn't complete verification. Nothing else on your account has changed, and you can resubmit at any time.</p>
 
-<p>Hi {{ user_name|default:"there" }},</p>
+{% include "emails/partials/notice.html" with tone="danger" title="Reason" body=rejection_reason %}
 
-<p>Unfortunately, we were unable to verify your identity with the documents you provided.</p>
+<p class="t-strong" style="margin:24px 0 8px 0; font-size:15px; font-weight:700; color:#0a1a15;">Before you resubmit</p>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+  <tr><td width="28" valign="top" style="padding:4px 0; color:#b48a3c; font-weight:700;">1</td><td class="t-body" style="padding:4px 0; font-size:15px; line-height:22px; color:#3d4b46;">Use a valid, unexpired government ID.</td></tr>
+  <tr><td width="28" valign="top" style="padding:4px 0; color:#b48a3c; font-weight:700;">2</td><td class="t-body" style="padding:4px 0; font-size:15px; line-height:22px; color:#3d4b46;">Photograph it flat, in good light, with all four corners visible and no glare.</td></tr>
+  <tr><td width="28" valign="top" style="padding:4px 0; color:#b48a3c; font-weight:700;">3</td><td class="t-body" style="padding:4px 0; font-size:15px; line-height:22px; color:#3d4b46;">Take your selfie face-on, without hats or sunglasses.</td></tr>
+</table>
 
-<div class="info-box">
-    <p><strong>Reason:</strong></p>
-    <p>{{ rejection_reason }}</p>
-</div>
+{% include "emails/partials/button.html" with url=frontend_url|add:"/profile/verification" label="Resubmit documents" %}
 
-<h3>What You Can Do:</h3>
-<ul>
-    <li>Ensure your document photos are clear and legible</li>
-    <li>Make sure all four corners of the document are visible</li>
-    <li>Use a document that is not expired</li>
-    <li>Take your selfie in good lighting conditions</li>
-</ul>
-
-<div class="text-center">
-    <a href="{{ frontend_url }}/profile/verification" class="button">Submit New Verification</a>
-</div>
-
-<div class="divider"></div>
-
-<p>If you believe this was a mistake or have questions, please contact our support team at <a href="mailto:support@stayafrica.app">support@stayafrica.app</a>.</p>
+<p class="t-muted" style="margin:0; font-size:14px; line-height:22px; color:#77674b;">Think this is a mistake? Email <a href="mailto:{{ support_email }}" style="color:#3a5c50;">{{ support_email }}</a> and we'll take another look.</p>
 {% endblock %}

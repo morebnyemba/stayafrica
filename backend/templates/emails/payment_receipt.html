@@ -1,31 +1,33 @@
 {% extends "emails/base.html" %}
-
-{% block title %}Payment Receipt - StayAfrica{% endblock %}
-
+{% block title %}Receipt · {{ payment_ref }}{% endblock %}
+{% block preheader %}We received {{ currency }} {{ amount }} for {{ property_title }}. Receipt {{ payment_ref }}.{% endblock %}
+{% block eyebrow %}Payment receipt{% endblock %}
+{% block heading %}Payment received{% endblock %}
 {% block content %}
-<h2>Payment Receipt 💰</h2>
+<p style="margin:0;">Hi {{ user_name|default:"there" }}, thanks for your payment. Keep this email for your records.</p>
 
-<p>Hi {{ user_name|default:"there" }},</p>
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="bg-soft bd" style="margin:24px 0 0 0; background-color:#fbf7f1; border:1px solid #efe9dc; border-radius:12px; border-collapse:separate;">
+  <tr>
+    <td align="center" style="padding:26px 22px 14px 22px;">
+      <p class="t-muted" style="margin:0; font-size:12px; line-height:16px; font-weight:700; letter-spacing:1.4px; text-transform:uppercase; color:#968665;">Amount paid</p>
+      <p class="t-strong" style="margin:6px 0 0 0; font-family:Georgia,'Times New Roman',serif; font-size:36px; line-height:44px; color:#1d392f;">{{ currency }} {{ amount }}</p>
+      <p style="margin:8px 0 0 0;"><span style="display:inline-block; padding:3px 12px; border-radius:999px; background-color:#e3ece7; color:#2d4a40; font-size:12px; line-height:18px; font-weight:700;">&#10003; Successful</span></p>
+    </td>
+  </tr>
+  <tr>
+    <td style="padding:0 22px 8px 22px;">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+        {% include "emails/partials/detail_row.html" with label="Property" value=property_title %}
+        {% include "emails/partials/detail_row.html" with label="Booking reference" value=booking_ref %}
+        {% include "emails/partials/detail_row.html" with label="Payment reference" value=payment_ref %}
+        {% include "emails/partials/detail_row.html" with label="Method" value=payment_method %}
+        {% include "emails/partials/detail_row.html" with label="Date" value=payment_date last=True %}
+      </table>
+    </td>
+  </tr>
+</table>
 
-<p>Your payment has been processed successfully. Here's your receipt:</p>
+{% include "emails/partials/button.html" with url=booking_url label="View booking" %}
 
-<div class="info-box">
-    <p><strong>Payment Reference:</strong> {{ payment_ref }}</p>
-    <p><strong>Booking Reference:</strong> {{ booking_ref }}</p>
-    <p><strong>Property:</strong> {{ property_title }}</p>
-    <p><strong>Amount:</strong> {{ currency }} {{ amount }}</p>
-    <p><strong>Payment Method:</strong> {{ payment_method }}</p>
-    <p><strong>Date:</strong> {{ payment_date }}</p>
-    <p><strong>Status:</strong> <span style="color: #28a745;">Successful</span></p>
-</div>
-
-<div class="text-center">
-    <a href="{{ booking_url }}" class="button">View Booking</a>
-</div>
-
-<div class="divider"></div>
-
-<p class="text-muted">This is your official payment receipt. Please keep it for your records.</p>
-
-<p class="text-muted">If you have any questions about this payment, please contact our support team at <a href="mailto:support@stayafrica.app">support@stayafrica.app</a>.</p>
+<p class="t-muted" style="margin:0; font-size:14px; line-height:22px; color:#77674b;">Questions about this charge? Reply to <a href="mailto:{{ support_email }}" style="color:#3a5c50;">{{ support_email }}</a> with your payment reference.</p>
 {% endblock %}
