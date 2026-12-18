@@ -1,27 +1,27 @@
 {% extends "emails/base.html" %}
-
-{% block title %}Verify Your Email - StayAfrica{% endblock %}
-
+{% block title %}Verify your email · StayAfrica{% endblock %}
+{% block preheader %}Your code is {{ verification_code }}. Confirm your email to finish setting up your account.{% endblock %}
+{% block eyebrow %}Welcome to StayAfrica{% endblock %}
+{% block heading %}Confirm your email, {{ user_name|default:"traveller" }}{% endblock %}
 {% block content %}
-<h2>Welcome to StayAfrica! 🎉</h2>
+<p style="margin:0 0 20px 0;">You're one step from booking authentic stays across the continent. Enter this code in the app, or use the button below.</p>
 
-<p>Hi {{ user_name|default:"there" }},</p>
+{% if verification_code %}
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:8px 0 0 0; border-collapse:separate;">
+  <tr>
+    <td align="center" class="bg-soft bd" style="padding:22px 12px; background-color:#fbf7f1; border:1px dashed #d6ceb7; border-radius:12px;">
+      <p class="t-muted" style="margin:0 0 6px 0; font-size:12px; line-height:16px; font-weight:700; letter-spacing:1.4px; text-transform:uppercase; color:#968665;">Verification code</p>
+      <p class="code t-strong" style="margin:0; font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace; font-size:36px; line-height:44px; font-weight:700; letter-spacing:12px; color:#1d392f;">{{ verification_code }}</p>
+    </td>
+  </tr>
+</table>
+{% endif %}
 
-<p>Thank you for creating an account with StayAfrica! To get started and explore authentic African stays, please verify your email address by clicking the button below:</p>
+{% include "emails/partials/button.html" with url=verification_url label="Verify my email" %}
 
-<div class="text-center">
-    <a href="{{ verification_url }}" class="button">Verify My Email</a>
-</div>
+<p class="t-muted" style="margin:0; font-size:14px; line-height:22px; color:#77674b;">The code and link expire in {{ expiry_hours|default:24 }} hours and stop working once your email is confirmed.</p>
 
-<div class="info-box">
-    <p><strong>⏰ This link expires in 24 hours</strong></p>
-    <p>For security reasons, this verification link will expire in 24 hours. If it expires, you can request a new one from the login page.</p>
-</div>
-
-<div class="divider"></div>
-
-<p class="text-muted">If you didn't create an account with StayAfrica, you can safely ignore this email.</p>
-
-<p class="text-muted">If the button doesn't work, copy and paste this link into your browser:</p>
-<p class="text-muted" style="word-break: break-all;">{{ verification_url }}</p>
+{% include "emails/partials/fallback_link.html" with url=verification_url %}
+{% include "emails/partials/notice.html" with tone="info" title="Didn't sign up?" body="Someone may have entered your address by mistake. You can ignore this email and no account will be activated." %}
 {% endblock %}
+{% block footer_note %}This email was sent to {{ user_email }} to confirm a new StayAfrica account.{% endblock %}

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { CheckCircle, XCircle } from 'lucide-react';
+import { setTokens } from '@/lib/auth-tokens';
 
 type VerifyLinkPageProps = {
   params: {
@@ -41,8 +42,17 @@ export default function VerifyLinkPage({ params }: VerifyLinkPageProps) {
       }
 
       setStatus('success');
-      setMessage(data.message || 'Email verified successfully. You can now log in.');
-      setTimeout(() => router.push('/login?verified=true'), 1600);
+      // Verification returns a fresh session; already-verified responses don't.
+      const signedIn = typeof data?.access === 'string' && typeof data?.refresh === 'string';
+      if (signedIn) {
+        await setTokens(data.access, data.refresh);
+      }
+      setMessage(
+        data.status === 'Account already verified'
+          ? 'Your email is already verified. You can sign in.'
+          : 'Email verified. Welcome to StayAfrica!',
+      );
+      setTimeout(() => router.push(signedIn ? '/dashboard?verified=true' : '/login?verified=true'), 1600);
     } catch (err: any) {
       setStatus('error');
       setMessage(err.message || 'Verification failed. Please request a new verification email.');
@@ -91,7 +101,7 @@ export default function VerifyLinkPage({ params }: VerifyLinkPageProps) {
 
         {status === 'success' && (
           <div className="mt-4 text-center text-primary-500 text-sm">
-            Redirecting to login...
+            Redirecting...
           </div>
         )}
       </div>

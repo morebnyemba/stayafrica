@@ -1,0 +1,5 @@
+{# One label/value row inside a details table. Usage: with label="x" value=y [prefix=currency] [strong=True] [last=True] #}
+<tr>
+  <td class="stack t-muted bd" style="padding:12px 0; {% if not last %}border-bottom:1px solid #efe9dc;{% endif %} font-size:14px; line-height:20px; color:#77674b; width:42%; vertical-align:top;">{{ label }}</td>
+  <td class="stack t-strong bd" align="right" style="padding:12px 0; {% if not last %}border-bottom:1px solid #efe9dc;{% endif %} font-size:{% if strong %}17px{% else %}14px{% endif %}; line-height:20px; color:#0a1a15; font-weight:{% if strong %}700{% else %}600{% endif %}; text-align:right; vertical-align:top;">{% if prefix %}{{ prefix }} {% endif %}{{ value }}</td>
+</tr>

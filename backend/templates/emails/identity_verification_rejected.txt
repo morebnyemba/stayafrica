@@ -1,0 +1,17 @@
+{% autoescape off %}Hi {{ user_name|default:"there" }},
+
+We reviewed your documents but couldn't complete identity verification.
+
+Reason: {{ rejection_reason }}
+
+Before you resubmit:
+1. Use a valid, unexpired government ID.
+2. Photograph it flat, in good light, with all four corners visible.
+3. Take your selfie face-on, without hats or sunglasses.
+
+Resubmit: {{ frontend_url }}/profile/verification
+Think this is a mistake? {{ support_email }}
+
+-- 
+StayAfrica · {{ frontend_url }}
+{% endautoescape %}

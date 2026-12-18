@@ -1,0 +1,18 @@
+{% autoescape off %}Hi {{ host_name|default:"there" }},
+
+{{ property_title }} has a new confirmed booking.
+
+Guest:      {{ guest_name }}
+Check-in:   {{ check_in }}
+Check-out:  {{ check_out }}
+Nights:     {{ num_nights }}
+Guests:     {{ num_guests }}
+Reference:  {{ booking_ref }}
+Payout:     {{ currency }} {{ host_payout }}
+
+View booking:  {{ booking_url }}
+Message guest: {{ message_url }}
+
+-- 
+StayAfrica · {{ frontend_url }}
+{% endautoescape %}
