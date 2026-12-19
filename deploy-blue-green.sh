@@ -43,12 +43,37 @@ validate_env() {
     fi
 }
 
+# upstreams.conf is bind-mounted as a single file. Anything that replaces the
+# file on the host instead of rewriting it (git checkout/merge/stash, sed -i)
+# leaves nginx holding the old copy, so the host file and what nginx serves
+# drift apart. Always read and write the copy nginx actually sees.
+NGINX_CONTAINER_CONF="/etc/nginx/conf.d/upstreams.conf"
+
+live_upstream() {
+    docker exec stayafrica_nginx cat "${NGINX_CONTAINER_CONF}" 2>/dev/null || cat "${NGINX_CONF}"
+}
+
+write_upstream() {
+    local color="$1"
+    cat > "${NGINX_CONF}" <<EOF
+upstream backend {
+    server stayafrica_backend_${color}:8000;
+}
+upstream frontend {
+    server stayafrica_frontend_${color}:3000;
+}
+EOF
+    docker exec -i stayafrica_nginx sh -c "cat > ${NGINX_CONTAINER_CONF}" < "${NGINX_CONF}"
+}
+
 # The live colour is whatever nginx is routing to. Prints blue, green, or
 # "base" when nginx still points at the plain docker-compose services.
 get_active_color() {
-    if grep -q 'stayafrica_backend_blue' "${NGINX_CONF}" 2>/dev/null; then
+    local conf
+    conf=$(live_upstream)
+    if grep -q 'stayafrica_backend_blue' <<<"${conf}"; then
         echo "blue"
-    elif grep -q 'stayafrica_backend_green' "${NGINX_CONF}" 2>/dev/null; then
+    elif grep -q 'stayafrica_backend_green' <<<"${conf}"; then
         echo "green"
     else
         echo "base"
@@ -155,14 +180,7 @@ deploy() {
 
     # Switch nginx upstream
     log "Switching traffic to ${target}..."
-    cat > "${NGINX_CONF}" <<EOF
-upstream backend {
-    server stayafrica_backend_${target}:8000;
-}
-upstream frontend {
-    server stayafrica_frontend_${target}:3000;
-}
-EOF
+    write_upstream "${target}"
     # Reload nginx in container
     log "Verifying Nginx configuration..."
     if ! docker exec stayafrica_nginx nginx -t > /dev/null 2>&1; then
@@ -174,6 +192,10 @@ EOF
     log "Reloading Nginx container..."
     if docker exec stayafrica_nginx nginx -s reload; then
         log "Nginx reloaded successfully"
+        if ! docker exec stayafrica_nginx nginx -T 2>/dev/null | grep -q "stayafrica_backend_${target}:8000"; then
+            error "Nginx did not pick up the ${target} upstream. Check ${NGINX_CONTAINER_CONF} in stayafrica_nginx."
+            exit 1
+        fi
     else
         error "Could not reload nginx. Check logs: docker logs stayafrica_nginx"
         exit 1
@@ -233,14 +255,7 @@ rollback() {
     fi
 
     # Switch nginx
-    cat > "${NGINX_CONF}" <<EOF
-upstream backend {
-    server stayafrica_backend_${target}:8000;
-}
-upstream frontend {
-    server stayafrica_frontend_${target}:3000;
-}
-EOF
+    write_upstream "${target}"
     docker exec stayafrica_nginx nginx -s reload || warn "Manual nginx reload needed"
 
     log "Rolled back to ${target}. Current active: ${target}"
